@@ -13,7 +13,7 @@ A walkable, orbitable 3D campus connects living campus locations to clickable sp
 - Animations must keep specimen behavior readable and grounded; accessibility and responsive controls are required.
 
 ## Platform and constraints
-- Web, desktop and mobile browsers; the primary artifact is a single self-contained campus_3d.html, reproducibly built by node qa/build-campus.mjs from the original page and qa/vsec*.js sources.
+- Web, desktop and mobile browsers; the single self-contained artifact is index.html (the static-host entry point, with all assets embedded inline; no separate build output is needed).
 - Preserve the existing 3D campus, Bio-Scanner workflows, routes, and public-facing content unless a change is directly needed for this request.
 - Use permissively licensed audio and include source/license credit in the project; audio must not autoplay before a user gesture and must be independently controllable.
 
