@@ -1,0 +1,26 @@
+{
+  "name": "puppy-threejs-pack",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Rigged + animated puppy (dog.glb) with a Three.js controller, Draco decoder, demo and offline Three.js vendor copy.",
+  "main": "./puppy.js",
+  "exports": {
+    ".": "./puppy.js",
+    "./dog.glb": "./dog.glb",
+    "./draco/*": "./draco/*",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "puppy.js",
+    "dog.glb",
+    "draco",
+    "vendor",
+    "demo.html",
+    "preview.png",
+    "README.md"
+  ],
+  "peerDependencies": {
+    "three": ">=0.170.0"
+  }
+}

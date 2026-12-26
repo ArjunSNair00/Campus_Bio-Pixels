@@ -1,0 +1,223 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Puppy — Three.js drop-in demo</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>&#128054;</text></svg>" />
+  <style>
+    html, body { margin: 0; height: 100%; overflow: hidden; background: #0c0a09; color: #f2e9db; font-family: "Segoe UI", system-ui, sans-serif; }
+    body { background: radial-gradient(60% 65% at 58% 42%, #3a2a1c 0%, #17110c 45%, #080706 100%); }
+    canvas { display: block; width: 100vw; height: 100vh; }
+    .hud { position: fixed; inset: 0; pointer-events: none; display: flex; flex-direction: column; justify-content: space-between; padding: 22px 26px; }
+    .top { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; flex-wrap: wrap; }
+    h1 { margin: 0; font: italic 400 30px Georgia, serif; }
+    p { margin: 4px 0 0; font-size: 11px; letter-spacing: .18em; text-transform: uppercase; opacity: .55; }
+    .row { display: flex; gap: 6px; flex-wrap: wrap; pointer-events: auto; }
+    button { font: inherit; font-size: 12px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; padding: 8px 13px; border-radius: 999px; border: 1px solid rgba(242,233,219,.18); background: rgba(22,18,14,.65); color: #f2e9db; cursor: pointer; backdrop-filter: blur(10px); }
+    button:hover { border-color: rgba(242,233,219,.45); }
+    button.on { background: #e3a35f; color: #1a120b; border-color: transparent; }
+    .bottom { display: flex; justify-content: center; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .status { position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); font: italic 22px Georgia, serif; }
+    .status.hide { display: none; }
+    label { display: inline-flex; align-items: center; gap: 8px; font-size: 11px; letter-spacing: .12em; text-transform: uppercase; opacity: .8; pointer-events: auto; }
+    input[type=range] { accent-color: #e3a35f; width: 90px; }
+  </style>
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "./vendor/three/build/three.module.js",
+        "three/addons/": "./vendor/three/examples/jsm/"
+      }
+    }
+  </script>
+</head>
+<body>
+  <canvas id="c"></canvas>
+  <div class="hud">
+    <div class="top">
+      <div>
+        <h1>Puppy</h1>
+        <p>drop-in Three.js demo</p>
+      </div>
+      <div class="row" id="cams"></div>
+    </div>
+    <div class="bottom">
+      <div class="row" id="clips"></div>
+      <button id="pause">Pause</button>
+      <label>Speed <input id="speed" type="range" min="0.25" max="1.75" step="0.05" value="1" /><span id="speedOut">1.00×</span></label>
+    </div>
+  </div>
+  <div class="status" id="status">Loading puppy…</div>
+
+  <script type="module">
+    import * as THREE from 'three';
+    import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+    import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+    import { Puppy, PUPPY_CAMERA_PRESETS } from './puppy.js';
+
+    // ---------- 1. Standard Three.js scene ----------
+    const canvas = document.getElementById('c');
+    const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    renderer.setSize(innerWidth, innerHeight, false);
+    renderer.outputColorSpace = THREE.SRGBColorSpace;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.04;
+    renderer.shadowMap.enabled = true;
+
+    const scene = new THREE.Scene();
+    const camera = new THREE.PerspectiveCamera(30, innerWidth / innerHeight, 0.04, 30);
+
+    // Soft studio environment for the eyes, nose and coat.
+    const pmrem = new THREE.PMREMGenerator(renderer);
+    scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+    scene.environmentIntensity = 0.55;
+    pmrem.dispose();
+
+    // Lights: warm key (casts shadow), cool rim, small fill.
+    const key = new THREE.DirectionalLight(0xffe2c0, 2.25);
+    key.position.set(1.7, 3.1, 1.6);
+    key.target.position.set(0.03, 0.28, 0);
+    key.castShadow = true;
+    key.shadow.mapSize.set(2048, 2048);
+    key.shadow.camera.near = 0.2;
+    key.shadow.camera.far = 9;
+    key.shadow.camera.left = -1.15;
+    key.shadow.camera.right = 1.15;
+    key.shadow.camera.top = 1.15;
+    key.shadow.camera.bottom = -1.15;
+    key.shadow.bias = -0.0006;
+    key.shadow.normalBias = 0.015;
+    scene.add(key, key.target);
+
+    const rim = new THREE.DirectionalLight(0xa9c4ff, 1.75);
+    rim.position.set(-1.6, 1.5, -1.7);
+    rim.target.position.set(0.02, 0.36, 0);
+    scene.add(rim, rim.target);
+
+    const fill = new THREE.DirectionalLight(0xffc48a, 0.45);
+    fill.position.set(0.6, 0.35, 2.2);
+    scene.add(fill);
+
+    scene.add(new THREE.HemisphereLight(0xbfd0ee, 0x2b1b10, 0.36));
+
+    // Shadow catcher (the puppy itself stays at the origin, feet on y = 0).
+    const floor = new THREE.Mesh(
+      new THREE.PlaneGeometry(4, 4),
+      new THREE.ShadowMaterial({ opacity: 0.34, color: 0x050301 })
+    );
+    floor.rotation.x = -Math.PI / 2;
+    floor.position.y = 0.0005;
+    floor.receiveShadow = true;
+    scene.add(floor);
+
+    // ---------- 2. Camera + orbit controls ----------
+    const controls = new OrbitControls(camera, canvas);
+    controls.enableDamping = true;
+    controls.enablePan = false;
+    controls.minDistance = 0.42;
+    controls.maxDistance = 4.5;
+    controls.maxPolarAngle = Math.PI / 2 - 0.015;
+    controls.target.fromArray(PUPPY_CAMERA_PRESETS.hero.target);
+    camera.position.fromArray(PUPPY_CAMERA_PRESETS.hero.position);
+    controls.update();
+
+    const camsEl = document.getElementById('cams');
+    for (const name of ['hero', 'portrait', 'profile', 'front']) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.textContent = name;
+      b.dataset.cam = name;
+      if (name === 'hero') b.classList.add('on');
+      b.addEventListener('click', () => applyCamera(name));
+      camsEl.appendChild(b);
+    }
+    function applyCamera(name) {
+      const p = PUPPY_CAMERA_PRESETS[name];
+      camera.position.fromArray(p.position);
+      controls.target.fromArray(p.target);
+      controls.update();
+      camsEl.querySelectorAll('button').forEach((b) => b.classList.toggle('on', b.dataset.cam === name));
+    }
+
+    // ---------- 3. Load the puppy ----------
+    const status = document.getElementById('status');
+    const clipsEl = document.getElementById('clips');
+
+    let puppy = null;
+    let paused = false;
+
+    try {
+      puppy = await Puppy.load({
+        scene,
+        onProgress: (e) => {
+          if (e && e.total) status.textContent = 'Loading puppy… ' + Math.round((e.loaded / e.total) * 100) + '%';
+        },
+      });
+    } catch (err) {
+      status.textContent = 'Could not load dog.glb — serve this folder over HTTP (python -m http.server) and check the console.';
+      throw err;
+    }
+    status.classList.add('hide');
+
+    // Build clip buttons from whatever clips the GLB actually has.
+    for (const name of puppy.clipNames) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.dataset.clip = name;
+      b.textContent = name;
+      b.addEventListener('click', () => {
+        puppy.play(name);
+        syncUi();
+      });
+      clipsEl.appendChild(b);
+    }
+    const pauseBtn = document.getElementById('pause');
+    const speedInput = document.getElementById('speed');
+    const speedOut = document.getElementById('speedOut');
+
+    function syncUi() {
+      document.querySelectorAll('#clips button').forEach((b) => b.classList.toggle('on', b.dataset.clip === puppy.currentClip));
+      pauseBtn.textContent = paused ? 'Play' : 'Pause';
+      pauseBtn.classList.toggle('on', paused);
+    }
+    pauseBtn.addEventListener('click', () => {
+      paused = !paused;
+      puppy.setPaused(paused);
+      syncUi();
+    });
+    speedInput.addEventListener('input', () => {
+      const v = parseFloat(speedInput.value);
+      puppy.setSpeed(v);
+      speedOut.textContent = v.toFixed(2) + '×';
+    });
+    addEventListener('keydown', (e) => {
+      const i = '1234'.indexOf(e.key);
+      if (i >= 0 && puppy.clipNames[i]) { puppy.play(puppy.clipNames[i]); syncUi(); }
+      if (e.code === 'Space') { e.preventDefault(); paused = !paused; puppy.setPaused(paused); syncUi(); }
+    });
+    syncUi();
+
+    // ---------- 4. Render loop ----------
+    addEventListener('resize', () => {
+      camera.aspect = innerWidth / innerHeight;
+      camera.fov = innerWidth < 700 ? 40 : 30;
+      camera.updateProjectionMatrix();
+      renderer.setSize(innerWidth, innerHeight, false);
+    });
+
+    let last = performance.now();
+    renderer.setAnimationLoop((now) => {
+      const dt = Math.min((now - last) / 1000, 0.05);
+      last = now;
+      puppy.update(dt);
+      controls.update();
+      renderer.render(scene, camera);
+    });
+
+    // Handy for poking around in DevTools:
+    window.puppy = puppy;
+  </script>
+</body>
+</html>
