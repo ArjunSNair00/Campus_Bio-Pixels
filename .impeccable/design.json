@@ -1,0 +1,328 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-26T10:27:18.894Z",
+  "title": "Design System: Campus Bio-Pixels — Field Notes",
+  "extensions": {
+    "colorMeta": {
+      "primary": {
+        "role": "primary",
+        "displayName": "Lichen Highlight",
+        "canonical": "#9BB487",
+        "tonalRamp": [
+          "#1E221B",
+          "#323D29",
+          "#4B5B3E",
+          "#697F57",
+          "#8AA277",
+          "#ACBD9E",
+          "#D0DAC8",
+          "#F2F3F1"
+        ]
+      },
+      "action-forest": {
+        "role": "primary",
+        "displayName": "Forest Action",
+        "canonical": "#375C42",
+        "tonalRamp": [
+          "#1B221D",
+          "#283E2F",
+          "#3D5C46",
+          "#558162",
+          "#75A483",
+          "#9DBEA7",
+          "#C8DBCD",
+          "#F1F3F2"
+        ]
+      },
+      "dark-ground": {
+        "role": "neutral",
+        "displayName": "Night Forest",
+        "canonical": "#101B18",
+        "tonalRamp": [
+          "#1B2220",
+          "#283E38",
+          "#3C5D54",
+          "#558275",
+          "#74A497",
+          "#9CBFB5",
+          "#C7DBD5",
+          "#F1F3F3"
+        ]
+      },
+      "dark-sheet": {
+        "role": "neutral",
+        "displayName": "Deep Field Sheet",
+        "canonical": "#17231E",
+        "tonalRamp": [
+          "#1C211F",
+          "#2A3C34",
+          "#40594F",
+          "#597D6E",
+          "#79A08F",
+          "#A0BBB0",
+          "#C9D9D2",
+          "#F1F3F2"
+        ]
+      },
+      "dark-ink": {
+        "role": "neutral",
+        "displayName": "Parchment Ink",
+        "canonical": "#F0EAD8",
+        "tonalRamp": [
+          "#252218",
+          "#463C20",
+          "#685A31",
+          "#927F44",
+          "#B6A162",
+          "#CBBC90",
+          "#E2D9C0",
+          "#F4F3F1"
+        ]
+      },
+      "dark-muted": {
+        "role": "neutral",
+        "displayName": "Muted Field Ink",
+        "canonical": "#BEC8B7",
+        "tonalRamp": [
+          "#1E201D",
+          "#32392D",
+          "#4B5544",
+          "#69775F",
+          "#8A9980",
+          "#ACB6A4",
+          "#D0D6CC",
+          "#F2F3F2"
+        ]
+      },
+      "dark-rule": {
+        "role": "neutral",
+        "displayName": "Forest Rule",
+        "canonical": "#465448",
+        "tonalRamp": [
+          "#1D201E",
+          "#2F3730",
+          "#475248",
+          "#637365",
+          "#849586",
+          "#A7B3A9",
+          "#CED5CF",
+          "#F2F3F2"
+        ]
+      },
+      "light-paper": {
+        "role": "neutral",
+        "displayName": "Field Paper",
+        "canonical": "#F3F0E5",
+        "tonalRamp": [
+          "#24211A",
+          "#423C24",
+          "#645A35",
+          "#8B7E4B",
+          "#AFA06A",
+          "#C6BB95",
+          "#DFD9C3",
+          "#F4F3F1"
+        ]
+      },
+      "light-sheet": {
+        "role": "neutral",
+        "displayName": "Soft Paper",
+        "canonical": "#E9E4D5",
+        "tonalRamp": [
+          "#23211A",
+          "#403A26",
+          "#605639",
+          "#877950",
+          "#AA9B6F",
+          "#C2B898",
+          "#DDD7C5",
+          "#F3F3F1"
+        ]
+      },
+      "light-ink": {
+        "role": "neutral",
+        "displayName": "Archive Ink",
+        "canonical": "#252A23",
+        "tonalRamp": [
+          "#1E201D",
+          "#31372F",
+          "#4A5247",
+          "#687363",
+          "#899584",
+          "#ABB3A7",
+          "#D0D5CE",
+          "#F2F3F2"
+        ]
+      },
+      "copper": {
+        "role": "tertiary",
+        "displayName": "Observation Copper",
+        "canonical": "#E5BB78",
+        "tonalRamp": [
+          "#282115",
+          "#4F3917",
+          "#775622",
+          "#A77930",
+          "#CC9B4D",
+          "#DBB880",
+          "#EBD7B8",
+          "#F5F3F0"
+        ]
+      },
+      "alert": {
+        "role": "error",
+        "displayName": "Care Alert",
+        "canonical": "#F1A091",
+        "tonalRamp": [
+          "#291714",
+          "#531D13",
+          "#7D2B1C",
+          "#AF3C27",
+          "#D55A43",
+          "#E18A7A",
+          "#EEBDB4",
+          "#F5F0EF"
+        ]
+      }
+    },
+    "typographyMeta": {
+      "display": {
+        "displayName": "Literata",
+        "purpose": "Specimen common names and section titles."
+      },
+      "title": {
+        "displayName": "Literata",
+        "purpose": "Puppy Lab title and section heads."
+      },
+      "body": {
+        "displayName": "Source Sans 3",
+        "purpose": "Descriptions, scientific detail, measurements and care guidance."
+      },
+      "label": {
+        "displayName": "Source Sans 3",
+        "purpose": "Category, status and compact metadata."
+      }
+    },
+    "shadows": [
+      {
+        "name": "field-sheet",
+        "value": "0 18px 42px rgba(0,0,0,.48)",
+        "purpose": "Lifts the opaque dossier/Lab sheet from the 3D scene."
+      },
+      {
+        "name": "control-dock",
+        "value": "0 10px 28px rgba(5,17,12,.24)",
+        "purpose": "Separates the camera/pose dock from the stage."
+      }
+    ],
+    "motion": [
+      {
+        "name": "field-panel-enter",
+        "value": ".28s cubic-bezier(.2,.8,.2,1)",
+        "purpose": "Single gentle entrance when focusing a specimen."
+      },
+      {
+        "name": "control-state",
+        "value": ".16s ease",
+        "purpose": "Hover/active feedback for controls."
+      },
+      {
+        "name": "reduced-motion",
+        "value": "prefers-reduced-motion: reduce",
+        "purpose": "Removes nonessential entrances and transitions."
+      }
+    ],
+    "breakpoints": [
+      {
+        "name": "compact-stack",
+        "value": "900px",
+        "purpose": "Stacks Lab sheets above/below the specimen."
+      },
+      {
+        "name": "small-screen-tabs",
+        "value": "420px and 640px height",
+        "purpose": "Toggles profile versus measurement sheets on the shortest screens."
+      },
+      {
+        "name": "narrow-sheet",
+        "value": "380px",
+        "purpose": "Tightens margins and label columns."
+      }
+    ]
+  },
+  "components": [
+    {
+      "name": "Field Sheet",
+      "kind": "card",
+      "refersTo": "field-panel",
+      "description": "Opaque dark reading surface for dossier/Lab content.",
+      "html": "<section class=\"ds-field-sheet\"><h2>Campus puppy</h2><p>Scientific name · habitat · observation.</p></section>",
+      "css": ".ds-field-sheet{background:#101B18;color:#F0EAD8;border:1px solid #465448;border-radius:4px;padding:16px;box-shadow:0 18px 42px rgba(0,0,0,.48)}.ds-field-sheet h2{font:600 26px/1.08 'Literata',Georgia,serif;margin:0 0 8px}.ds-field-sheet p{font:400 13.5px/1.48 'Source Sans 3',sans-serif;margin:0;color:#E0E4D8}"
+    },
+    {
+      "name": "Primary Field Action",
+      "kind": "button",
+      "refersTo": "field-primary",
+      "description": "Opens the isolated Puppy Lab from the dossier.",
+      "html": "<button class=\"ds-field-primary\" type=\"button\">Open Puppy Lab</button>",
+      "css": ".ds-field-primary{min-height:48px;padding:8px 11px;background:#375C42;color:#FFFDF3;border:1px solid #68805F;border-radius:3px;font:700 13px/1.2 'Source Sans 3',sans-serif;cursor:pointer}.ds-field-primary:hover{background:#466C50}.ds-field-primary:focus-visible{outline:3px solid #E5BB78;outline-offset:2px}.ds-field-primary:active{background:#294B36}"
+    },
+    {
+      "name": "Measurement Input",
+      "kind": "input",
+      "refersTo": "field-input",
+      "description": "Age in weeks and measured weight in kilograms.",
+      "html": "<label class=\"ds-field-label\">Age now (weeks)<input class=\"ds-field-input\" type=\"number\" placeholder=\"e.g. 7\"></label>",
+      "css": ".ds-field-label{display:grid;grid-template-columns:120px 1fr;align-items:center;gap:8px;color:#D8DDCF;font:600 12px/1.25 'Source Sans 3',sans-serif}.ds-field-input{min-height:40px;padding:7px 9px;background:#0B1411;color:#F2EDDD;border:1px solid #596858;border-radius:3px;font:500 13px/1 'Source Sans 3',sans-serif}.ds-field-input:focus-visible{outline:3px solid #9BB487;outline-offset:1px}"
+    },
+    {
+      "name": "Specimen Tag",
+      "kind": "chip",
+      "refersTo": "field-tag",
+      "description": "Compact kind, group and status metadata; text remains explicit.",
+      "html": "<span class=\"ds-field-tag\">FAUNA</span>",
+      "css": ".ds-field-tag{display:inline-block;padding:3px 6px;background:#24352A;color:#D7E5C9;border:1px solid #607456;border-radius:2px;font:700 11px/1.2 'Source Sans 3',sans-serif;letter-spacing:.06em}"
+    },
+    {
+      "name": "Urgent Care Note",
+      "kind": "custom",
+      "refersTo": "field-panel",
+      "description": "Full-border warning for bite/scratch first aid.",
+      "html": "<aside class=\"ds-care-alert\"><strong>Bite or scratch first aid</strong><p>Wash for 15 minutes and seek same-day medical advice.</p></aside>",
+      "css": ".ds-care-alert{padding:9px 10px;background:#33211F;color:#F3DED8;border:1px solid #8A5B50;border-radius:2px}.ds-care-alert strong{color:#F1A091;font:700 11px/1.25 'Source Sans 3',sans-serif;text-transform:uppercase}.ds-care-alert p{margin:3px 0 0;font:400 12.5px/1.48 'Source Sans 3',sans-serif}"
+    }
+  ],
+  "narrative": {
+    "northStar": "The Field Journal",
+    "overview": "The field dossier and Puppy Lab form a calm reading layer over the existing 3D campus. Dark forest sheets align with the night campus; lichen, copper, ruled rows, and real documentary photography make identification and care easy to scan. A persistent visitor-controlled light mode changes only these reading surfaces. Specimen names read as natural-history titles; evidence and measurements read as plainly as a well-kept notebook.",
+    "keyCharacteristics": [
+      "Dark botanical field sheets by default, with a light paper variant.",
+      "Literata for specimen names and section heads; Source Sans 3 for working text.",
+      "Ruled data rows, real reference photography, small square corners.",
+      "Clear separation of estimates, model telemetry, and veterinary guidance."
+    ],
+    "rules": [
+      {
+        "name": "Evidence Before Accent Rule",
+        "body": "Color cannot replace labels or hierarchy; copper and care-alert tones carry specific meaning.",
+        "section": "colors"
+      },
+      {
+        "name": "Name Leads Rule",
+        "body": "Use the organism's name as the heading; do not add a decorative eyebrow above it.",
+        "section": "typography"
+      }
+    ],
+    "dos": [
+      "Do default to the dark forest field sheet and honor the persistent Light/Dark choice.",
+      "Do keep the model visible between independently scrollable information sheets.",
+      "Do identify audio sources and distinguish sourced recordings from the real puppy."
+    ],
+    "donts": [
+      "Don't imply the 3D model is a scan or the growth estimate is a health reading.",
+      "Don't claim the generic dog bark is this puppy's voice.",
+      "Don't apply the field-sheet palette to the broader campus HUD as an incidental side effect.",
+      "Don't use glass, neon gradients, emoji-as-icons, or ornamental card stacks in these reading surfaces."
+    ]
+  }
+}
