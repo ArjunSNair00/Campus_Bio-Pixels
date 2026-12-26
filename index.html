@@ -66,13 +66,91 @@
     .scan-reticle[data-state="scanning"] i { border-color: #fde68a; filter: drop-shadow(0 0 6px rgba(251,191,36,.85)); }
     @keyframes scanRing { to { transform: rotate(360deg); } }
     .scan-reticle span { position: absolute; left: 50%; bottom: -26px; transform: translateX(-50%); font: 700 11px/1.15 'Inter', system-ui, sans-serif; letter-spacing: .07em; padding: 4px 8px; border-radius: 9999px; background: rgba(3,32,26,.86); color: #a7f3d0; border: 1px solid rgba(110,231,183,.45); white-space: nowrap; }
+    .scan-reticle[data-state="locked"] #scan-reticle-tag { display: none !important; }
     #scan-tip { position: absolute; z-index: 40; pointer-events: none; display: flex; flex-direction: column; gap: 1px; padding: 6px 9px; border-radius: 10px; background: rgba(8,20,22,.92); border: 1px solid rgba(110,231,183,.38); box-shadow: 0 8px 24px rgba(0,0,0,.45); backdrop-filter: blur(8px); max-width: 250px; }
     #scan-tip-action { font: 700 11px/1.2 'Inter', system-ui, sans-serif; letter-spacing: .08em; color: #6ee7b7; }
     #scan-tip-name { font: 700 12px/1.25 'Inter', system-ui, sans-serif; color: #f8fafc; }
     #scan-tip-meta { font: 500 11px/1.35 'Inter', system-ui, sans-serif; color: #94a3b8; }
-    #scan-toast { position: absolute; z-index: 40; pointer-events: none; left: 50%; top: calc(50% + 46px); transform: translateX(-50%); padding: 7px 13px; border-radius: 9999px; background: rgba(6,18,22,.9); border: 1px solid rgba(255,255,255,.2); font: 600 12px/1.3 'Inter', system-ui, sans-serif; white-space: nowrap; max-width: 90vw; overflow: hidden; text-overflow: ellipsis; box-shadow: 0 8px 24px rgba(0,0,0,.4); }
+    #scan-toast { position: fixed; z-index: 40; pointer-events: none; left: 50%; top: calc(50% + 46px); transform: translateX(-50%); padding: 7px 13px; border-radius: 9999px; background: rgba(6,18,22,.9); border: 1px solid rgba(255,255,255,.2); font: 600 12px/1.3 'Inter', system-ui, sans-serif; white-space: nowrap; max-width: 90vw; overflow: hidden; text-overflow: ellipsis; box-shadow: 0 8px 24px rgba(0,0,0,.4); }
     #scan-toast.toast-in { animation: toastIn .22s ease-out; }
     @keyframes toastIn { from { opacity: 0; transform: translate(-50%, 8px); } to { opacity: 1; transform: translate(-50%, 0); } }
+    @keyframes toastInRight { from { opacity: 0; transform: translateX(8px); } to { opacity: 1; transform: translateX(0); } }
+
+    /* FPS Mode compact top-right HUD stack (weapon pills, lock toast, instructions log) */
+    #hud-top-right {
+      position: absolute; top: 12px; right: 12px; z-index: 30;
+      display: flex; flex-direction: column; align-items: flex-end; gap: 6px;
+      pointer-events: none; max-width: calc(100vw - 24px);
+    }
+    #fps-log {
+      display: none;
+      flex-direction: column; align-items: flex-end; gap: 3px;
+      pointer-events: none;
+      font: 500 11px/1.3 'ui-monospace', 'SFMono-Regular', Menlo, Consolas, monospace;
+      color: rgba(241, 245, 249, 0.92);
+      text-align: right;
+    }
+    #fps-log .fps-log-line {
+      display: inline-flex; align-items: center; gap: 6px;
+      padding: 2px 8px;
+      border-radius: 6px;
+      background: rgba(10, 15, 28, 0.56);
+      backdrop-filter: blur(6px);
+      -webkit-backdrop-filter: blur(6px);
+      text-shadow: 0 1px 2px rgba(0, 0, 0, 0.65);
+    }
+    #fps-log kbd {
+      font: 700 10px/1.1 'ui-monospace', 'SFMono-Regular', Menlo, Consolas, monospace;
+      color: #fde68a;
+      background: rgba(255, 255, 255, 0.12);
+      border: 1px solid rgba(255, 255, 255, 0.2);
+      border-radius: 4px;
+      padding: 1px 4px;
+    }
+    #fps-log .fps-log-line.is-unlocked {
+      background: rgba(217, 119, 6, 0.28);
+      border: 1px solid rgba(251, 191, 36, 0.5);
+      color: #fef3c7;
+    }
+    body.fps-mode #top-left-overlay { display: none !important; }
+    body.fps-mode #top-right-toolbar {
+      background: transparent !important;
+      border: 0 !important;
+      box-shadow: none !important;
+      backdrop-filter: none !important;
+      -webkit-backdrop-filter: none !important;
+      padding: 0 !important;
+      border-radius: 0 !important;
+      flex-wrap: nowrap !important;
+      gap: 6px !important;
+    }
+    body.fps-mode #top-right-toolbar > :not(.wpn-btn) { display: none !important; }
+    body.fps-mode #top-right-toolbar .wpn-btn {
+      background: rgba(10, 15, 28, 0.72);
+      backdrop-filter: blur(10px);
+      -webkit-backdrop-filter: blur(10px);
+      border: 1px solid rgba(255, 255, 255, 0.18);
+      border-radius: 9999px;
+      padding: 4px 10px;
+      font-size: 11px;
+      line-height: 1.25;
+      white-space: nowrap;
+      box-shadow: 0 4px 14px rgba(0, 0, 0, 0.28);
+    }
+    body.fps-mode #top-right-toolbar .wpn-btn[data-wpn="scanner"]:not(.btn-active) {
+      border-color: rgba(110, 231, 183, 0.4);
+    }
+    body.fps-mode #scan-toast {
+      position: static; left: auto; top: auto; transform: none;
+      align-self: flex-end;
+      padding: 4px 10px;
+      font-size: 11px;
+      max-width: min(320px, calc(100vw - 24px));
+    }
+    body.fps-mode #scan-toast.toast-in { animation: toastInRight .2s ease-out; }
+    body.fps-mode #fps-log { display: flex; }
+    body.fps-mode #spec-panel.field-dossier { top: 16px !important; }
+    body.fps-mode #spec-panel #spec-scroll { max-height: calc(100dvh - 188px) !important; }
     #spec-photo-wrap.hidden, #spec-profile-wrap.hidden, #spec-care-wrap.hidden { display: none !important; }
     #spec-lab-btn { font-family: 'Inter', system-ui, sans-serif; }
     #spec-lab-btn:hover { filter: brightness(1.07); }
@@ -361,7 +439,7 @@ body:not(.field-theme-light) #nature-audio-credits a { color:#bdd09f; }
     <div id="crosshair"></div>
 
     <!-- Top-Left Header & Mode Switcher -->
-    <div class="glass-panel absolute top-3 left-3 z-20 rounded-2xl px-4 py-3 text-white w-[18.5rem] sm:w-[21rem] max-w-[calc(100vw-1.5rem)] pointer-events-auto">
+    <div id="top-left-overlay" class="glass-panel absolute top-3 left-3 z-20 rounded-2xl px-4 py-3 text-white w-[18.5rem] sm:w-[21rem] max-w-[calc(100vw-1.5rem)] pointer-events-auto">
 
       <!-- Brand + primary action -->
       <div class="flex items-start justify-between gap-3">
@@ -410,29 +488,27 @@ body:not(.field-theme-light) #nature-audio-credits a { color:#bdd09f; }
       </div>
     </div>
 
-    <!-- Top-Right Mini-Actions -->
-    <div class="glass-panel absolute top-3 right-3 z-20 rounded-xl p-1.5 flex flex-wrap items-center gap-1.5 pointer-events-auto" style="font-family: 'ISOCPEUR';">
-      <button data-wpn="rpg" class="wpn-btn btn-active text-xs px-2.5 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-white border border-white/10 transition">[1] RPG-7</button>
-      <button data-wpn="rifle" class="wpn-btn text-xs px-2.5 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-white border border-white/10 transition">[2] Rifle</button>
-      <button data-wpn="pistol" class="wpn-btn text-xs px-2.5 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-white border border-white/10 transition">[3] Pistol</button>
-      <button data-wpn="scanner" class="wpn-btn text-xs px-2.5 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-white border border-emerald-300/30 transition" title="Bio-Scanner: aim, click and lock on to flora & fauna for scientific details">[4] Bio-Scanner</button>
-      <button id="btn-reset-campus" class="text-xs px-2.5 py-1.5 rounded-lg bg-emerald-600/80 hover:bg-emerald-500 text-white border border-emerald-400/30 transition">Rebuild</button>
-      <button id="btn-mute" class="text-xs px-2.5 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-white border border-white/10 transition" title="Weapon sound effects">Sound: On</button>
-      <button id="btn-nature-sound" type="button" aria-pressed="false" class="text-xs px-2.5 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-white border border-white/10 transition" title="Off by default · wetland ambience plays at Pond &amp; Swamp">Nature audio: Off</button>
-      <button id="btn-field-theme" type="button" aria-pressed="false" class="text-xs px-2.5 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-white border border-white/10 transition" title="Switch the field-note surfaces between dark and light themes">Field: Dark</button>
-      <details id="nature-audio-credits"><summary>Audio credits</summary><div class="nature-credit-popover"><strong>Wetland frog chorus</strong> · <a href="https://commons.wikimedia.org/wiki/File:Frog_sounds.ogg" target="_blank" rel="noopener">Hughesdarren, CC BY-SA 4.0</a>.<br><strong>Dog call</strong> · <a href="https://commons.wikimedia.org/wiki/File:Barking_of_a_dog.ogg" target="_blank" rel="noopener">Amada44, CC BY-SA 3.0</a>.<br>That generic bark is not a recording of this puppy. <a href="SOUND_CREDITS.md">Asset notes</a>.</div></details>
-      <button id="btn-labels" class="btn-active text-xs px-2.5 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-white border border-white/10 transition">Labels: On</button>
-      <button id="toggle-hud-btn" class="text-xs px-2.5 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-white border border-white/10 transition">Hide UI</button>
-    </div>
-
-    <!-- FPS Click-to-Lock Banner -->
-    <div id="fps-overlay" class="hidden absolute inset-0 z-10 flex items-center justify-center pointer-events-none">
-      <div class="glass-panel rounded-2xl px-6 py-4 text-center text-white max-w-sm pointer-events-auto" style="font-family: 'ISOCPEUR'">
-        <p class="text-sm font-bold text-white">FPS Mode Ready</p>
-        <p class="text-xs text-slate-200 mt-1">Click <strong>Lock Mouse &amp; Play</strong> to aim and walk. Use <strong>WASD</strong> to move, <strong>Shift</strong> to sprint, <strong>Space</strong> to jump, <strong>Left-Click</strong> to fire, press <strong>[4]</strong> for the <strong>Bio-Scanner</strong> to lock on &amp; study flora and fauna, and climb Block A's central stairs!</p>
-        <button id="btn-lock-pointer" class="mt-3 px-4 py-2 rounded-xl bg-white hover:bg-amber-400 text-slate-950 text-xs font-bold transition">
-          Lock Mouse &amp; Play
-        </button>
+    <!-- Top-Right Mini-Actions & FPS Log Stack -->
+    <div id="hud-top-right">
+      <div id="top-right-toolbar" class="glass-panel rounded-xl p-1.5 flex flex-wrap justify-end items-center gap-1.5 pointer-events-auto" style="font-family: 'ISOCPEUR';">
+        <button data-wpn="rpg" class="wpn-btn btn-active text-xs px-2.5 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-white border border-white/10 transition">[1] RPG-7</button>
+        <button data-wpn="rifle" class="wpn-btn text-xs px-2.5 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-white border border-white/10 transition">[2] Rifle</button>
+        <button data-wpn="pistol" class="wpn-btn text-xs px-2.5 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-white border border-white/10 transition">[3] Pistol</button>
+        <button data-wpn="scanner" class="wpn-btn text-xs px-2.5 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-white border border-emerald-300/30 transition" title="Bio-Scanner: aim, click and lock on to flora & fauna for scientific details">[4] Bio-Scanner</button>
+        <button id="btn-reset-campus" class="text-xs px-2.5 py-1.5 rounded-lg bg-emerald-600/80 hover:bg-emerald-500 text-white border border-emerald-400/30 transition">Rebuild</button>
+        <button id="btn-mute" class="text-xs px-2.5 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-white border border-white/10 transition" title="Weapon sound effects">Sound: On</button>
+        <button id="btn-nature-sound" type="button" aria-pressed="false" class="text-xs px-2.5 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-white border border-white/10 transition" title="Off by default · 3D wetland chorus centered at Pond &amp; Swamp">Nature audio: Off</button>
+        <button id="btn-field-theme" type="button" aria-pressed="false" class="text-xs px-2.5 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-white border border-white/10 transition" title="Switch the field-note surfaces between dark and light themes">Field: Dark</button>
+        <details id="nature-audio-credits"><summary>Audio credits</summary><div class="nature-credit-popover"><strong>Wetland frog chorus</strong> · <a href="https://commons.wikimedia.org/wiki/File:Frog_sounds.ogg" target="_blank" rel="noopener">Hughesdarren, CC BY-SA 4.0</a>.<br><strong>Dog call</strong> · <a href="https://commons.wikimedia.org/wiki/File:Barking_of_a_dog.ogg" target="_blank" rel="noopener">Amada44, CC BY-SA 3.0</a>.<br>That generic bark is not a recording of this puppy. <a href="SOUND_CREDITS.md">Asset notes</a>.</div></details>
+        <button id="btn-labels" class="btn-active text-xs px-2.5 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-white border border-white/10 transition">Labels: On</button>
+        <button id="toggle-hud-btn" class="text-xs px-2.5 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-white border border-white/10 transition">Hide UI</button>
+      </div>
+      <div id="scan-toast" class="hidden"></div>
+      <div id="fps-log" aria-live="polite">
+        <div class="fps-log-line"><span>Move / Sprint / Jump</span><kbd>WASD</kbd><kbd>Shift</kbd><kbd>Space</kbd></div>
+        <div class="fps-log-line"><span>Fire / Scan</span><kbd>Click</kbd><span>Weapons</span><kbd>1–4</kbd></div>
+        <div class="fps-log-line" id="fps-log-mouse"><span>Unlock mouse for UI</span><kbd>F</kbd></div>
+        <div class="fps-log-line"><span>Exit FPS mode</span><kbd>Esc</kbd></div>
       </div>
     </div>
 
@@ -471,7 +547,6 @@ body:not(.field-theme-light) #nature-audio-credits a { color:#bdd09f; }
     <!-- Field-note dossier: shared by every flora and fauna specimen -->
     <div id="scan-reticle" class="scan-reticle hidden" data-state="scanning"><i></i><i></i><i></i><i></i><span id="scan-reticle-tag">TRACKING</span></div>
     <div id="scan-tip" class="hidden"><span id="scan-tip-action">CLICK TO FOCUS</span><span id="scan-tip-name"></span><span id="scan-tip-meta"></span></div>
-    <div id="scan-toast" class="hidden"></div>
     <aside id="spec-panel" class="field-dossier hidden absolute left-3 z-30 w-[332px] max-w-[calc(100vw-1.5rem)] pointer-events-auto" style="top: 250px; font-family: 'Source Sans 3', sans-serif;">
       <div class="field-paper">
         <header class="field-masthead">
@@ -1820,6 +1895,15 @@ body:not(.field-theme-light) #nature-audio-credits a { color:#bdd09f; }
     // =========================================================================
     let isFPS = false;
     let pointerLocked = false;
+    let fpsMouseFree = false;
+    let wasPointerLockedInFPS = false;
+    let wasFullscreenInFPS = false;
+    let exitingFPS = false;
+    let mouseLookIgnoreEvents = 0;
+    let mouseLookWarmupUntil = 0;
+    window.__fpsMouseFree = false;
+    window.__vivariumScannerFocused = false;
+
     const player = {
       pos: new THREE.Vector3(-5, 1.65, 8),
       velY: 0,
@@ -1831,48 +1915,202 @@ body:not(.field-theme-light) #nature-audio-credits a { color:#bdd09f; }
     const keys = {};
 
     const btnModeToggle = document.getElementById('btn-mode-toggle');
-    const fpsOverlay = document.getElementById('fps-overlay');
     const crosshair = document.getElementById('crosshair');
     const modeHint = document.getElementById('mode-hint');
     const fpsStats = document.getElementById('fps-stats');
     const floorNameEl = document.getElementById('floor-name');
+    const fpsLogMouseEl = document.getElementById('fps-log-mouse');
 
-    function setFPSMode(enable) {
-      isFPS = enable;
-      orbitControls.enabled = !enable;
-      btnModeToggle.textContent = enable ? 'Exit FPS (Orbit)' : 'Enter FPS Walk';
-      fpsOverlay.classList.toggle('hidden', !enable || pointerLocked);
-      crosshair.style.display = enable && pointerLocked ? 'block' : 'none';
-      fpsStats.classList.toggle('hidden', !enable);
-      weaponRig.visible = enable;
-      modeHint.textContent = enable
-        ? 'FPS: WASD move · Shift sprint · Space jump · Left-Click fire · [4] Bio-Scanner studies flora & fauna · Climb Block A stairs!'
-        : 'Orbit Mode: Drag to rotate · Scroll to zoom · Right-drag to pan';
-      if (enable) {
-        camera.position.copy(player.pos);
-        updateFPSCameraOrientation();
-      } else if (document.pointerLockElement) {
-        document.exitPointerLock();
+    function resetMouseLookGuard() {
+      mouseLookIgnoreEvents = 2;
+      mouseLookWarmupUntil = performance.now() + 90;
+    }
+
+    function syncFPSLogMouse() {
+      if (!fpsLogMouseEl) return;
+      if (fpsMouseFree || !pointerLocked) {
+        fpsLogMouseEl.classList.add('is-unlocked');
+        fpsLogMouseEl.innerHTML = '<span>Mouse free · Lock mouse</span><kbd>F</kbd>';
+      } else {
+        fpsLogMouseEl.classList.remove('is-unlocked');
+        fpsLogMouseEl.innerHTML = '<span>Unlock mouse for UI</span><kbd>F</kbd>';
       }
     }
 
-    btnModeToggle.addEventListener('click', () => setFPSMode(!isFPS));
-    document.getElementById('btn-lock-pointer').addEventListener('click', () => {
-      renderer.domElement.requestPointerLock();
+    function requestFPSPointerLock() {
+      const el = renderer.domElement;
+      if (!el || typeof el.requestPointerLock !== 'function') return;
+      resetMouseLookGuard();
+      try {
+        const res = el.requestPointerLock({ unadjustedMovement: true });
+        if (res && typeof res.catch === 'function') {
+          res.catch(() => {
+            try {
+              const fallback = el.requestPointerLock();
+              if (fallback && typeof fallback.catch === 'function') fallback.catch(() => {});
+            } catch (err) {}
+          });
+        }
+      } catch (err) {
+        try {
+          const fallback = el.requestPointerLock();
+          if (fallback && typeof fallback.catch === 'function') fallback.catch(() => {});
+        } catch (err2) {}
+      }
+    }
+
+    function requestFPSFullscreen() {
+      const root = document.documentElement;
+      if (!root || document.fullscreenElement) return;
+      const fn = root.requestFullscreen || root.webkitRequestFullscreen;
+      if (typeof fn !== 'function') return;
+      try {
+        const res = fn.call(root);
+        if (res && typeof res.catch === 'function') res.catch(() => {});
+      } catch (err) {}
+    }
+
+    function exitFPSFullscreen() {
+      if (!document.fullscreenElement) return;
+      const fn = document.exitFullscreen || document.webkitExitFullscreen;
+      if (typeof fn !== 'function') return;
+      try {
+        const res = fn.call(document);
+        if (res && typeof res.catch === 'function') res.catch(() => {});
+      } catch (err) {}
+    }
+
+    function setFPSMode(enable) {
+      if (!enable && exitingFPS) return;
+      if (!enable) exitingFPS = true;
+      try {
+        isFPS = enable;
+        orbitControls.enabled = !enable;
+        document.body.classList.toggle('fps-mode', enable);
+        btnModeToggle.textContent = enable ? 'Exit FPS (Orbit)' : 'Enter FPS Walk';
+        crosshair.style.display = enable && pointerLocked ? 'block' : 'none';
+        fpsStats.classList.toggle('hidden', !enable);
+        weaponRig.visible = enable;
+        modeHint.textContent = enable
+          ? 'FPS: WASD move · Shift sprint · Space jump · Left-Click fire · [4] Bio-Scanner · F unlock mouse · Esc exit FPS'
+          : 'Orbit Mode: Drag to rotate · Scroll to zoom · Right-drag to pan';
+        if (enable) {
+          fpsMouseFree = false;
+          window.__fpsMouseFree = false;
+          wasPointerLockedInFPS = false;
+          wasFullscreenInFPS = !!document.fullscreenElement;
+          resetMouseLookGuard();
+          camera.position.copy(player.pos);
+          updateFPSCameraOrientation();
+          syncFPSLogMouse();
+        } else {
+          fpsMouseFree = false;
+          window.__fpsMouseFree = false;
+          wasPointerLockedInFPS = false;
+          wasFullscreenInFPS = false;
+          for (const k in keys) keys[k] = false;
+          if (window.__vivariumScanner && typeof window.__vivariumScanner.release === 'function') {
+            window.__vivariumScanner.release();
+          }
+          if (document.pointerLockElement) {
+            try { document.exitPointerLock(); } catch (err) {}
+          }
+          exitFPSFullscreen();
+          syncFPSLogMouse();
+        }
+      } finally {
+        exitingFPS = false;
+      }
+    }
+
+    btnModeToggle.addEventListener('click', () => {
+      if (!isFPS) {
+        setFPSMode(true);
+        requestFPSFullscreen();
+        requestFPSPointerLock();
+      } else {
+        setFPSMode(false);
+      }
     });
 
     document.addEventListener('pointerlockchange', () => {
+      const wasLocked = pointerLocked;
       pointerLocked = document.pointerLockElement === renderer.domElement;
+      if (pointerLocked) {
+        resetMouseLookGuard();
+        if (isFPS) {
+          wasPointerLockedInFPS = true;
+          fpsMouseFree = false;
+          window.__fpsMouseFree = false;
+        }
+      }
       if (isFPS) {
-        fpsOverlay.classList.toggle('hidden', pointerLocked);
         crosshair.style.display = pointerLocked ? 'block' : 'none';
+        syncFPSLogMouse();
+        // If pointer lock was dropped without pressing F, treat it as Esc -> exit FPS mode completely.
+        if (wasLocked && !pointerLocked && wasPointerLockedInFPS && !fpsMouseFree && !exitingFPS) {
+          setFPSMode(false);
+        }
+      }
+    });
+
+    document.addEventListener('fullscreenchange', () => {
+      const inFS = !!document.fullscreenElement;
+      resetMouseLookGuard();
+      if (inFS && isFPS) {
+        wasFullscreenInFPS = true;
+      } else if (!inFS && isFPS && wasFullscreenInFPS && !exitingFPS) {
+        setFPSMode(false);
+      }
+    });
+
+    window.addEventListener('resize', () => {
+      if (isFPS && pointerLocked) resetMouseLookGuard();
+    });
+
+    window.addEventListener('keydown', e => {
+      const tag = e.target && e.target.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+      if (typeof puppyLabIsOpen === 'function' && puppyLabIsOpen()) return;
+      if (!isFPS) return;
+      if (e.code === 'KeyF' && !e.repeat) {
+        e.preventDefault();
+        if (pointerLocked) {
+          fpsMouseFree = true;
+          window.__fpsMouseFree = true;
+          try { document.exitPointerLock(); } catch (err) {}
+          syncFPSLogMouse();
+        } else {
+          fpsMouseFree = false;
+          window.__fpsMouseFree = false;
+          requestFPSPointerLock();
+          syncFPSLogMouse();
+        }
+      } else if (e.code === 'Escape') {
+        e.preventDefault();
+        setFPSMode(false);
       }
     });
 
     document.addEventListener('mousemove', e => {
-      if (!isFPS || !pointerLocked) return;
-      player.yaw -= e.movementX * 0.0022;
-      player.pitch = Math.max(-1.35, Math.min(1.35, player.pitch - e.movementY * 0.0022));
+      if (!isFPS || !pointerLocked || fpsMouseFree) return;
+      if (window.__vivariumScannerFocused) return;
+      if (mouseLookIgnoreEvents > 0) {
+        mouseLookIgnoreEvents--;
+        return;
+      }
+      if (performance.now() < mouseLookWarmupUntil) return;
+      const dx = e.movementX;
+      const dy = e.movementY;
+      if (!Number.isFinite(dx) || !Number.isFinite(dy)) return;
+      // Reject synthetic Chromium/Windows pointer-lock warp spikes.
+      if (Math.abs(dx) > 220 || Math.abs(dy) > 220) return;
+      const cdx = Math.max(-120, Math.min(120, dx));
+      const cdy = Math.max(-120, Math.min(120, dy));
+      player.yaw -= cdx * 0.0022;
+      if (player.yaw > Math.PI) player.yaw -= Math.PI * 2;
+      else if (player.yaw < -Math.PI) player.yaw += Math.PI * 2;
+      player.pitch = Math.max(-1.35, Math.min(1.35, player.pitch - cdy * 0.0022));
       updateFPSCameraOrientation();
     });
 
@@ -2033,6 +2271,7 @@ body:not(.field-theme-light) #nature-audio-credits a { color:#bdd09f; }
           player.yaw = loc.yaw;
           player.pitch = 0;
           player.velY = 0;
+          camera.position.copy(player.pos);
           updateFPSCameraOrientation();
         } else {
           camAnim = {
@@ -3937,6 +4176,85 @@ const vivariumUpdate = (() => {
   // deliberate interaction, never a claim about this individual puppy's voice.
   let puppyAudioEnabled = false, puppyAudioReady = false, puppyAudioLevel = 0.42;
   let puppyWetlandAudio = null, puppyDogAudio = null, puppyWetlandActive = false, puppyLastDogAt = 0;
+  // The wetland recording peaks at -26.2 dB (mean -50 dB), so boost it cleanly through Web Audio + limiter + 3D HRTF panner.
+  const WETLAND_GAIN_BOOST = 30.0;
+  let puppyWetlandGraph = null, puppyWetlandRetryAt = 0;
+  let puppyWetlandLastDist = 0, puppyWetlandLastGain = 0;
+  const _wetlandCamDir = new THREE.Vector3();
+
+  function puppyClosestEllipse(px, pz, cx, cz, rx, rz) {
+    const dx = px - cx, dz = pz - cz;
+    const nx = dx / rx, nz = dz / rz;
+    const k = Math.hypot(nx, nz);
+    if (k <= 1) return { x: px, z: pz, dist: 0, cx, cz };
+    const ex = cx + dx / k, ez = cz + dz / k;
+    return { x: ex, z: ez, dist: Math.hypot(px - ex, pz - ez), cx, cz };
+  }
+
+  function puppyWetlandSourceForListener(px, pz) {
+    // Green Swamp + Cloud Forest west shore (dart frogs live around x=3..9, z=41..47; swamp centered at x=32, z=42)
+    const swamp = puppyClosestEllipse(px, pz, 24, 42, 25, 15);
+    // West Pond centered at (-48, 44)
+    const pond = puppyClosestEllipse(px, pz, -48, 44, 10, 7.5);
+    const best = pond.dist < swamp.dist ? pond : swamp;
+    // When standing right inside the water/shore zone, pull the HRTF point slightly toward center so panning feels natural.
+    if (best.dist < 2.5) {
+      const ox = best.cx - px, oz = best.cz - pz;
+      const ol = Math.hypot(ox, oz) || 1;
+      const push = 3.0;
+      return { x: px + (ox / ol) * push, z: pz + (oz / ol) * push, dist: best.dist };
+    }
+    return best;
+  }
+
+  function puppyEnsureWetlandGraph() {
+    if (puppyWetlandGraph) {
+      if (puppyWetlandGraph.ctx && puppyWetlandGraph.ctx.state === 'suspended') {
+        puppyWetlandGraph.ctx.resume().catch(() => {});
+      }
+      return puppyWetlandGraph;
+    }
+    if (!puppyWetlandAudio) return null;
+    try {
+      if (typeof ensureAudio === 'function') ensureAudio();
+      const ctx = typeof audioCtx !== 'undefined' ? audioCtx : null;
+      if (!ctx || typeof ctx.createMediaElementSource !== 'function') return null;
+      const src = ctx.createMediaElementSource(puppyWetlandAudio);
+      const filter = ctx.createBiquadFilter();
+      filter.type = 'lowpass';
+      filter.frequency.value = 18000;
+      filter.Q.value = 0.5;
+      const gain = ctx.createGain();
+      gain.gain.value = 0;
+      const comp = ctx.createDynamicsCompressor();
+      comp.threshold.value = -8;
+      comp.knee.value = 12;
+      comp.ratio.value = 4;
+      comp.attack.value = 0.01;
+      comp.release.value = 0.25;
+      const panner = typeof ctx.createPanner === 'function' ? ctx.createPanner() : null;
+      src.connect(filter);
+      filter.connect(gain);
+      gain.connect(comp);
+      if (panner) {
+        panner.panningModel = 'HRTF';
+        // Smooth distance attenuation is driven manually by GainNode + air-absorption lowpass so sound never cuts off abruptly.
+        panner.distanceModel = 'linear';
+        panner.refDistance = 1;
+        panner.maxDistance = 10000;
+        panner.rolloffFactor = 0;
+        comp.connect(panner);
+        panner.connect(ctx.destination);
+      } else {
+        comp.connect(ctx.destination);
+      }
+      puppyWetlandAudio.volume = 1;
+      puppyWetlandGraph = { ctx, src, filter, gain, comp, panner };
+      return puppyWetlandGraph;
+    } catch (err) {
+      return null;
+    }
+  }
 
   function puppyAudioSource(id) {
     const el = document.getElementById(id);
@@ -3955,11 +4273,12 @@ const vivariumUpdate = (() => {
     puppyWetlandAudio = new Audio(frogs);
     puppyWetlandAudio.loop = true;
     puppyWetlandAudio.preload = 'none';
-    puppyWetlandAudio.volume = 0.44 * puppyAudioLevel;
+    puppyWetlandAudio.volume = 1;
     puppyDogAudio = new Audio(dog);
     puppyDogAudio.preload = 'none';
     puppyDogAudio.volume = 0.62 * puppyAudioLevel;
     puppyAudioReady = true;
+    puppyEnsureWetlandGraph();
     return true;
   }
 
@@ -3976,46 +4295,111 @@ const vivariumUpdate = (() => {
     const range = document.getElementById('pl-audio-volume');
     if (range && document.activeElement !== range) range.value = String(puppyAudioLevel);
     const hint = document.getElementById('pl-audio-status');
-    if (hint) hint.textContent = on ? 'Wetland field recording plays at Pond & Swamp; puppy call is on demand.' : 'Optional sounds · off until you enable them.';
+    if (hint) hint.textContent = on ? '3D spatial wetland chorus active around Pond & Swamp; puppy call is on demand.' : 'Optional sounds · off until you enable them.';
   }
 
   function puppyWetlandSelected() {
+    if (typeof isFPS !== 'undefined' && isFPS && typeof player !== 'undefined' && player.pos) {
+      return puppyWetlandSourceForListener(player.pos.x, player.pos.z).dist < 18;
+    }
     const active = document.querySelector('.loc-btn.btn-active');
     if (active && active.dataset.loc === 'wetland') return true;
-    if (typeof isFPS !== 'undefined' && isFPS && typeof player !== 'undefined' && player.pos) {
-      const p = player.pos;
-      return p.x > -28 && p.x < 44 && p.z > 28 && p.z < 64;
+    if (typeof camera !== 'undefined' && camera.position) {
+      return puppyWetlandSourceForListener(camera.position.x, camera.position.z).dist < 22;
     }
     return false;
+  }
+
+  function puppyUpdateWetlandSpatial() {
+    if (!puppyWetlandAudio || typeof camera === 'undefined' || !camera.position) return;
+    const listenerPos = (typeof isFPS !== 'undefined' && isFPS && typeof player !== 'undefined' && player.pos) ? player.pos : camera.position;
+    const px = listenerPos.x, py = listenerPos.y, pz = listenerPos.z;
+    const src = puppyWetlandSourceForListener(px, pz);
+    const dist = Math.hypot(src.dist, Math.max(0, py - 2.0) * 0.45);
+    puppyWetlandLastDist = dist;
+    // Smooth, natural distance curve with a gentle tail across the entire campus (never cuts off suddenly).
+    const atten = 1 / (1 + Math.pow(dist / 16, 1.45));
+    const targetGain = puppyAudioEnabled && !puppyLabOpen ? WETLAND_GAIN_BOOST * puppyAudioLevel * atten : 0;
+    puppyWetlandLastGain = targetGain;
+    const g = puppyEnsureWetlandGraph();
+    if (g && g.ctx) {
+      const now = g.ctx.currentTime;
+      g.gain.gain.setTargetAtTime(targetGain, now, 0.08);
+      // Gentle air absorption: warm & distant when far away, crisp & bright near the swamp.
+      const cutoff = 1200 + 16800 * Math.pow(atten, 1.6);
+      g.filter.frequency.setTargetAtTime(cutoff, now, 0.1);
+      if (g.panner) {
+        if (g.panner.positionX) {
+          g.panner.positionX.setTargetAtTime(src.x, now, 0.05);
+          g.panner.positionY.setTargetAtTime(1.0, now, 0.05);
+          g.panner.positionZ.setTargetAtTime(src.z, now, 0.05);
+        } else if (typeof g.panner.setPosition === 'function') {
+          g.panner.setPosition(src.x, 1.0, src.z);
+        }
+      }
+      const listener = g.ctx.listener;
+      if (listener) {
+        camera.getWorldDirection(_wetlandCamDir);
+        const up = camera.up;
+        if (listener.positionX) {
+          listener.positionX.setTargetAtTime(px, now, 0.05);
+          listener.positionY.setTargetAtTime(py, now, 0.05);
+          listener.positionZ.setTargetAtTime(pz, now, 0.05);
+          listener.forwardX.setTargetAtTime(_wetlandCamDir.x, now, 0.05);
+          listener.forwardY.setTargetAtTime(_wetlandCamDir.y, now, 0.05);
+          listener.forwardZ.setTargetAtTime(_wetlandCamDir.z, now, 0.05);
+          listener.upX.setTargetAtTime(up.x, now, 0.05);
+          listener.upY.setTargetAtTime(up.y, now, 0.05);
+          listener.upZ.setTargetAtTime(up.z, now, 0.05);
+        } else if (typeof listener.setPosition === 'function') {
+          listener.setPosition(px, py, pz);
+          if (typeof listener.setOrientation === 'function') {
+            listener.setOrientation(_wetlandCamDir.x, _wetlandCamDir.y, _wetlandCamDir.z, up.x, up.y, up.z);
+          }
+        }
+      }
+    } else {
+      puppyWetlandAudio.volume = Math.max(0, Math.min(1, puppyAudioLevel * atten));
+    }
   }
 
   function puppyUpdateAmbientAudio() {
     if (!puppyAudioEnabled) {
       puppyWetlandActive = false;
+      if (puppyWetlandGraph && puppyWetlandGraph.ctx) {
+        puppyWetlandGraph.gain.gain.setTargetAtTime(0, puppyWetlandGraph.ctx.currentTime, 0.08);
+      }
       if (puppyWetlandAudio) { puppyWetlandAudio.pause(); try { puppyWetlandAudio.currentTime = 0; } catch (err) {} }
       if (puppyDogAudio) puppyDogAudio.pause();
       return;
     }
     if (!puppyEnsureAudio()) return;
-    const inWetland = !puppyLabOpen && puppyWetlandSelected();
-    if (inWetland && !puppyWetlandActive) {
-      puppyWetlandActive = true;
-      puppyWetlandAudio.volume = 0.44 * puppyAudioLevel;
-      puppyWetlandAudio.play().catch(() => { puppyWetlandActive = false; });
-    } else if (!inWetland && puppyWetlandActive) {
-      puppyWetlandActive = false;
-      puppyWetlandAudio.pause();
-      try { puppyWetlandAudio.currentTime = 0; } catch (err) {}
+    if (puppyLabOpen) {
+      if (puppyWetlandActive) {
+        puppyWetlandActive = false;
+        puppyWetlandAudio.pause();
+      }
+      return;
     }
+    const nowMs = performance.now();
+    if (!puppyWetlandActive && nowMs >= puppyWetlandRetryAt) {
+      puppyWetlandActive = true;
+      puppyWetlandAudio.play().catch(() => {
+        puppyWetlandActive = false;
+        puppyWetlandRetryAt = performance.now() + 1000;
+      });
+    }
+    puppyUpdateWetlandSpatial();
   }
 
   function puppySetAudioEnabled(on, quiet) {
     puppyAudioEnabled = !!on;
+    puppyWetlandRetryAt = 0;
     if (puppyAudioEnabled) puppyEnsureAudio();
     puppySyncAudioUI();
     puppyUpdateAmbientAudio();
     if (!quiet) {
-      const text = puppyAudioEnabled ? (puppyWetlandSelected() ? 'Wetland ambience on' : 'Nature audio on · select Pond & Swamp for the frog chorus') : 'Nature audio off';
+      const text = puppyAudioEnabled ? '3D wetland ambience on' : 'Nature audio off';
       if (puppyLabOpen) puppyLabToast(text);
       else if (typeof showToast === 'function') showToast(text, 'ok');
     }
@@ -4079,8 +4463,8 @@ const vivariumUpdate = (() => {
     const volume = document.getElementById('pl-audio-volume');
     if (volume) volume.addEventListener('input', () => {
       puppyAudioLevel = Math.max(0, Math.min(1, Number(volume.value) || 0));
-      if (puppyWetlandAudio) puppyWetlandAudio.volume = 0.44 * puppyAudioLevel;
       if (puppyDogAudio) puppyDogAudio.volume = 0.62 * puppyAudioLevel;
+      puppyUpdateWetlandSpatial();
     });
     document.querySelectorAll('.loc-btn').forEach(b => b.addEventListener('click', () => setTimeout(puppyUpdateAmbientAudio, 0)));
     document.addEventListener('visibilitychange', () => {
@@ -4092,7 +4476,7 @@ const vivariumUpdate = (() => {
 
   window.__vivariumSoundscape = {
     enable: on => puppySetAudioEnabled(on), playPuppy: () => puppyPlayDogCall(true), update: puppyUpdateAmbientAudio,
-    state: () => ({ enabled: puppyAudioEnabled, ready: puppyAudioReady, wetland: puppyWetlandActive, volume: puppyAudioLevel, wetlandPaused: puppyWetlandAudio ? puppyWetlandAudio.paused : true, dogPaused: puppyDogAudio ? puppyDogAudio.paused : true, dogTime: puppyDogAudio ? puppyDogAudio.currentTime : 0 })
+    state: () => ({ enabled: puppyAudioEnabled, ready: puppyAudioReady, wetland: puppyWetlandActive, volume: puppyAudioLevel, spatial: !!(puppyWetlandGraph && puppyWetlandGraph.panner), dist: Number(puppyWetlandLastDist.toFixed(1)), gain: Number(puppyWetlandLastGain.toFixed(2)), wetlandPaused: puppyWetlandAudio ? puppyWetlandAudio.paused : true, dogPaused: puppyDogAudio ? puppyDogAudio.paused : true, dogTime: puppyDogAudio ? puppyDogAudio.currentTime : 0 })
   };
 
   function puppyCelebrate() {
@@ -5514,7 +5898,7 @@ const vivariumUpdate = (() => {
     scanEls.behavior.textContent = d.behavior;
     scanEls.fact.textContent = d.fact;
     if (typeof puppyFillDossierExtras === 'function') puppyFillDossierExtras(spec);
-    scanEls.hint.textContent = focus.mode === 'fps' ? 'WASD walks the lock · Click again, [1–4] or Esc releases' : 'Drag to orbit · Scroll to zoom · Click again or Esc releases';
+    scanEls.hint.textContent = focus.mode === 'fps' ? 'F unlocks mouse for dossier · WASD walks lock · Click again or [1–4] releases · Esc exits FPS' : 'Drag to orbit · Scroll to zoom · Click again or Esc releases';
     scanEls.live.textContent = 'BIO-SCANNER · ANALYZING 0%';
     scanEls.progress.style.width = '0%';
     scanEls.telemetry.textContent = '';
@@ -5555,6 +5939,7 @@ const vivariumUpdate = (() => {
       orbitControls.minDistance = baseMinDistance;
     }
     focus = next;
+    window.__vivariumScannerFocused = (next.mode === 'fps');
     scanFailT = 0;
     scanReticle.dataset.state = 'scanning';
     scanReticleTag.textContent = 'ANALYZING 0%';
@@ -5573,6 +5958,7 @@ const vivariumUpdate = (() => {
     if (!focus) return;
     if (focus.mode === 'orbit') orbitControls.minDistance = baseMinDistance;
     focus = null;
+    window.__vivariumScannerFocused = false;
     scanPanel.classList.add('hidden');
     scanReticle.classList.add('hidden');
     scanFailT = 0; screenDirty = true;
@@ -5585,7 +5971,7 @@ const vivariumUpdate = (() => {
     scanEls.live.textContent = focus.mode === 'fps' ? 'BIO-SCANNER · TRACKING LIVE' : 'BIO-SCANNER · TARGET LOCKED';
     scanEls.progress.style.width = '100%';
     scanReticle.dataset.state = 'locked';
-    scanReticleTag.textContent = focus.mode === 'fps' ? 'SCANNER LOCK' : 'TRACKING LIVE';
+    scanReticleTag.textContent = '';
     scannerBeep('lock');
     screenDirty = true;
     if (focus.mode === 'fps') showToast('LOCKED · ' + focus.spec.label, 'ok');
@@ -5593,7 +5979,7 @@ const vivariumUpdate = (() => {
 
   function scannerMiss(msg) {
     if (focus && focus.mode === 'fps') {
-      focus = null; scanPanel.classList.add('hidden'); scanReticle.classList.add('hidden');
+      focus = null; window.__vivariumScannerFocused = false; scanPanel.classList.add('hidden'); scanReticle.classList.add('hidden');
     }
     scanFailT = 1.3; screenDirty = true;
     scannerBeep('miss');
@@ -5757,8 +6143,7 @@ const vivariumUpdate = (() => {
     if (cand) {
       if (candScan) {
         const w = container.clientWidth || window.innerWidth, h = container.clientHeight || window.innerHeight;
-        // While releasing, sit below the toast so the two don't overlap.
-        scanTip.style.left = (w * 0.5 + 34) + 'px'; scanTip.style.top = (h * 0.5 + (candRelease ? 82 : 26)) + 'px';
+        scanTip.style.left = (w * 0.5 + 34) + 'px'; scanTip.style.top = (h * 0.5 + 26) + 'px';
       } else {
         let tx = hoverClient.x + 16, ty = hoverClient.y + 18;
         const w = container.clientWidth || window.innerWidth, h = container.clientHeight || window.innerHeight;
@@ -5814,10 +6199,10 @@ const vivariumUpdate = (() => {
   window.addEventListener('keydown', e => {
     if (puppyLabIsOpen()) return;
     if (e.code === 'Digit4') selectWeapon('scanner');
-    else if (e.code === 'Escape') releaseFocus();
+    else if (e.code === 'Escape' && !isFPS) releaseFocus();
   });
   document.addEventListener('pointerlockchange', () => {
-    if (!pointerLocked && focus && focus.mode === 'fps') releaseFocus();
+    if (!pointerLocked && focus && focus.mode === 'fps' && !window.__fpsMouseFree) releaseFocus();
   });
   orbitControls.addEventListener('start', () => {
     if (focus && focus.mode === 'orbit' && focus.t < 1) focus.t = 1;
