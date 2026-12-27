@@ -84,7 +84,6 @@ import { camera } from './renderer.js';
         [-61.5, -34.5, -19.0, -1.0],      // College football ground
         [1.5, 30.5, -10.5, 6.5],          // Football ground
         [3.5, 24.5, 15.0, 27.0],          // Volleyball court
-        [16.0, 28.5, -38.5, -25.0]        // Bamboo grove floor
       ];
       const ELLIPSES = [
         [-5, -20, 14.9, 14.9],            // Block A paver plaza

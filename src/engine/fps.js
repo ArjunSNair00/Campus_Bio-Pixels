@@ -270,7 +270,7 @@ import { solidBoxes, walkableZones } from './world.js';
     window.addEventListener('keydown', e => { keys[e.code] = true; });
     window.addEventListener('keyup', e => { keys[e.code] = false; });
 
-    function getSupportHeight(x, z, footY) {
+    export function getSupportHeight(x, z, footY) {
       let bestY = 0;
       let label = 'Campus Grounds';
       for (const zZone of walkableZones) {

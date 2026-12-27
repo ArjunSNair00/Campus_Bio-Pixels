@@ -23,7 +23,7 @@
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 0.92;
 
-    export const camera = new THREE.PerspectiveCamera(48, container.clientWidth / container.clientHeight, 0.2, 600);
+    export const camera = new THREE.PerspectiveCamera(48, container.clientWidth / container.clientHeight, 0.2, 4000);
     camera.position.set(-46, 44, 66);
 
     export const orbitControls = new THREE.OrbitControls(camera, renderer.domElement);

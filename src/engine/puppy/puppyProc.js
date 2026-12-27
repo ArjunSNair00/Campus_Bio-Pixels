@@ -135,6 +135,38 @@ import { camera } from '../renderer.js';
       }
       if (P.force.bark != null) { env = Math.max(0, Math.min(1, P.force.bark)); P.barkEnv = env; }
 
+      // ---- jaw / mouth movement synced to the bark envelope ---------------
+      // Let the Blender-authored Bark clip drive jaw/lips/tongue/teeth directly
+      // whenever it is active; only apply procedural jaw rotation as a fallback
+      // so we never lock or overwrite the authored Bark animation.
+      const barkClipActive = !!(ctx.puppy && ctx.puppy.clip === 'Bark' && ctx.puppyMixer);
+      let jaw = P.jaw;
+      if (!jaw && P.scene) {
+        jaw = P.scene.getObjectByName('jaw') || null;
+        if (!jaw) {
+          P.scene.traverse((obj) => {
+            if (!jaw && obj.name && /jaw|mouth/i.test(obj.name)) {
+              jaw = obj;
+            }
+          });
+        }
+        P.jaw = jaw;
+      }
+      if (jaw && !barkClipActive) {
+        if (!P.jawRestQ) P.jawRestQ = jaw.quaternion.clone();
+        const openAngle = env > 0.01 ? env * 0.38 : 0;
+        if (openAngle > 0) {
+          _q1.setFromAxisAngle(AX, openAngle);
+          jaw.quaternion.copy(P.jawRestQ).multiply(_q1);
+          P.jawWasOpen = true;
+          jaw.updateWorldMatrix(true, false);
+        } else if (P.jawWasOpen) {
+          jaw.quaternion.copy(P.jawRestQ);
+          P.jawWasOpen = false;
+          jaw.updateWorldMatrix(true, false);
+        }
+      }
+
       // ---- gaze targets: saccades, occasional glance at viewer ----------
       if (P.force.yaw == null || P.force.pitch == null) {
         P.nextSaccade -= step;
@@ -262,7 +294,7 @@ import { camera } from '../renderer.js';
       return {
         ready: P.ready, blink: +P.blink.toFixed(3), gazeYaw: +(P.force.yaw != null ? P.force.yaw : P.gazeYaw).toFixed(3), gazePitch: +(P.force.pitch != null ? P.force.pitch : P.gazePitch).toFixed(3),
         barkT: +P.barkT.toFixed(3), barkEnv: +P.barkEnv.toFixed(3),
-        mouthOpen: !!(ctx && ctx.puppyMixer && ctx.puppy.clip === 'Bark'),
+        mouthOpen: !!(ctx && ctx.puppyMixer && (ctx.puppy.clip === 'Bark' || P.barkEnv > 0.05)),
         jawQuat: jaw ? jaw.quaternion.toArray().map(n => +n.toFixed(4)) : null,
         tailAmp: +P.tailAmp.toFixed(3), tailSpeed: +P.tailSpeed.toFixed(2), tailPhase: +P.tailPhase.toFixed(2),
         force: Object.assign({}, P.force)

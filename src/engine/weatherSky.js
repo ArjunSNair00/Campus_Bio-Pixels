@@ -3,6 +3,8 @@
 
 import { camera, container, renderer, scene } from './renderer.js';
 import { _perf } from './state.js';
+import { createSkyClouds } from './skyClouds.js';
+import { createHorizon } from './horizon.js';
 
     // =========================================================================
     // 2. AllWeatherJS sky and campus reflection probe
@@ -18,8 +20,11 @@ import { _perf } from './state.js';
     // The campus uses Three r128; isolate the sky's modern WebGL2 renderer.
     export const climate = AWX.createWeather({ preset:'fair', hour:8.6, latitude:9.05, day:236,
       seed:2885, timeScale:0, transition:1.6, cloudscape:{ bearing:345, spacing:540,
-        development:.34, streets:.62, shelf:.42, cirrus:.26, ripples:.36, stratus:.16 } });
+        development:.2, streets:.62, shelf:.04, cirrus:.26, ripples:.36, stratus:.08 } });
     const atmosphere = window.__allWeather = { ready:false, frames:0, state:climate.state };
+    atmosphere.setHour = h => climate.setHour(h);
+    climate.set?.({ speed: 26 }, { immediate: true }); // faster high clouds
+    let lastSimTime, lastFrame = performance.now();
     const skyCanvas = document.getElementById('aw-sky');
     let skyRenderer, weatherSky, skyScene, skyCamera;
     export function resizeSky() {
@@ -31,7 +36,7 @@ import { _perf } from './state.js';
         skyRenderer = new AWX.WebGLRenderer({canvas:skyCanvas, antialias:false});
         if (!skyRenderer.extensions.has('EXT_color_buffer_float')) throw new Error('Floating-point render targets unavailable');
         skyRenderer.toneMapping = AWX.ACESFilmicToneMapping;
-        skyRenderer.toneMappingExposure = .846;
+        skyRenderer.toneMappingExposure = 1.02;
         resizeSky();
         skyScene = new AWX.Scene();
         skyCamera = new AWX.PerspectiveCamera(camera.fov,camera.aspect,.2,4000);
@@ -55,10 +60,16 @@ import { _perf } from './state.js';
         skyCamera.updateProjectionMatrix();
       }
       skyCamera.updateMatrixWorld();
+      // Advance the weather only if nothing else did since the last frame.
+      const now = performance.now();
+      if (climate.state.time === lastSimTime) climate.update?.(Math.min(0.1, (now - lastFrame) / 1000));
+      lastSimTime = climate.state.time; lastFrame = now;
       weatherSky.update(climate.state, _perf.scale < .9 ? 'low' : 'medium');
       skyRenderer.render(skyScene,skyCamera); atmosphere.frames++;
     }
-    requestAnimationFrame(initWeatherSky);
+    skyCanvas.hidden = true; // AllWeather sky replaced by skyClouds.js
+    const skyClouds = createSkyClouds(THREE, scene, skyUniforms, _perf);
+    createHorizon(THREE, scene, skyClouds);
     const pmrem = new THREE.PMREMGenerator(renderer);
     let currentEnvRT = null;
     export function rebuildEnvMap(topHex, horizHex, groundHex) {

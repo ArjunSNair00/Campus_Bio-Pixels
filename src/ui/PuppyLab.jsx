@@ -1,7 +1,7 @@
 // Puppy Lab: isolated studio view of the rigged campus puppy.
 // Static structure lives in React; the engine fills live telemetry, care,
 // measurement and profile fields by element id and toggles state classes.
-const CLIPS = ['Idle', 'Walk', 'Happy', 'LookAround', 'Bark'];
+const CLIPS = ['Idle', 'Walk', 'Happy', 'LookAround'];
 const VIEWS = [
   { id: 'hero', label: '3/4 View', active: true, title: 'Three-quarter hero view' },
   { id: 'front', label: 'Front', title: 'Face-on front view' },

@@ -398,10 +398,10 @@ import { skyUniforms } from './weatherSky.js';
         lampInt: 0, exp: 0.93
       },
       golden: {
-        top: 0x2a3d8f, horizon: 0xffb86e, fog: 0xe0a880,
-        sunCol: 0xffa452, sunInt: 2.25, sunPos: [62, 15, 28],
-        hemiSky: 0xffd9a8, hemiGnd: 0x4a3b22, hemiInt: 0.4,
-        lampInt: 0.9, exp: 0.97
+        top: 0x4a4a86, horizon: 0xffab33, fog: 0xf0a24a,
+        sunCol: 0xff9418, sunInt: 3.1, sunPos: [62, 14, 28],
+        hemiSky: 0xffbe55, hemiGnd: 0x6b4210, hemiInt: 0.55,
+        lampInt: 0.9, exp: 1.02
       },
       overcast: {
         top: 0x54677c, horizon: 0xc3d0db, fog: 0xc0ccd6,
@@ -425,7 +425,7 @@ import { skyUniforms } from './weatherSky.js';
       skyUniforms.sunIntensity.value = key === 'night' ? 0.15 : (key === 'overcast' ? 0.55 : 1.0);
       skyUniforms.sunColor.value.setHex(p.sunCol);
 
-      scene.fog = new THREE.FogExp2(p.fog, key === 'overcast' ? 0.0031 : 0.0019);
+      scene.fog = new THREE.FogExp2(p.fog, key === 'overcast' ? 0.0031 : (key === 'golden' ? 0.0026 : 0.0019));
       sunLight.color.setHex(p.sunCol);
       sunLight.intensity = p.sunInt;
       sunLight.position.set(...p.sunPos);
@@ -433,6 +433,10 @@ import { skyUniforms } from './weatherSky.js';
       hemiLight.groundColor.setHex(p.hemiGnd);
       hemiLight.intensity = p.hemiInt;
       renderer.toneMappingExposure = p.exp;
+      // Keep the background sky's sun in step with the chosen light preset.
+      window.__allWeather?.setHour?.({ morning: 8.6, golden: 17.75, overcast: 11, night: 21 }[key] ?? 8.6);
+      window.__setMood?.(key);
+      window.__skyMood?.(key);
 
       matGlass.emissiveIntensity = key === 'night' ? 1.35 : (key === 'golden' ? 0.3 : (key === 'overcast' ? 0.16 : 0.03));
 

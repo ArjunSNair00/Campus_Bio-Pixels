@@ -159,6 +159,8 @@ import { createGrassTex, createSignboardTex } from './textures.js';
 
     const wingW = 36, wingD = 9, floorH = 3.55, totalH = floorH * 3;
     addBox(blockA, wingW + 0.6, 0.36, wingD + 0.5, 0, 0.18, -5.5, matConcrete);
+    // Foundation slab: block grass from rendering through Block A's floor.
+    registerSolid(AX, 0.18, AZ - 5.5, wingW + 0.6, 0.36, wingD + 0.5);
 
     // Rear core split around Central Stairwell (X = -3.2..+3.2)
     addBox(blockA, 14.8, totalH, 6.8, -10.6, 0.36 + totalH / 2, -6.6, matWall);

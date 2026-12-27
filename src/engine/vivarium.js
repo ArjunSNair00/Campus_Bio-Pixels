@@ -6,7 +6,7 @@ import { campus, pondWater, streetLampLights, swampWater } from './world.js';
 import { camera, container, orbitControls, renderer, scene } from './renderer.js';
 import { applyLighting, audioCtx, currentWeapon, ensureAudio, hemiLight, porticoFill, selectWeapon, soundMuted, sunLight, weaponRig } from './weapons.js';
 import { AmbientAudioEngine } from './audio/ambientAudio.js';
-import { isFPS, player, pointerLocked, setFPSMode, updateFPSCameraOrientation } from './fps.js';
+import { isFPS, player, pointerLocked, setFPSMode, updateFPSCameraOrientation, getSupportHeight } from './fps.js';
 import { puppyProc } from './puppy/puppyProc.js';
 import { climate, rebuildEnvMap, skyUniforms } from './weatherSky.js';
 import { matGlass } from './materials.js';
@@ -2233,13 +2233,16 @@ export const vivariumUpdate = (() => {
 
   function puppyCelebrate() {
     if (puppyLabOpen) return;
-    // Bark animation (jaw opening, tail wag) always plays when the puppy is
-    // focused, regardless of whether nature audio is enabled.
-    if (puppyProc) puppyProc.bark();
-    const barked = puppyPlayDogCall(false);
+    // Celebrate merges bark + Happy: play the 3-yap dog call and start the
+    // Blender-authored Bark clip (jaw, lower lip, tongue, teeth). updatePuppy
+    // transitions into the Happy tail-wag loop once puppy.barkLeft reaches 0.
     puppy.state = 'celebrate';
-    puppy.celebrateT = 4.8;
-    if (!barked) puppyPlay('Happy', 0.22); // muted: keep the cheerful greeting loop
+    puppy.celebrateT = 5.2;
+    puppyPlayDogCall(false);
+    if (puppyProc) puppyProc.bark();
+    if (puppy.clip !== 'Bark' && puppy.barkLeft <= 0) {
+      puppyPlay('Happy', 0.22);
+    }
   }
 
   function updatePuppy(dt, time) {
@@ -2287,6 +2290,7 @@ export const vivariumUpdate = (() => {
       if (puppy.timer <= 0) {
         puppy.wp = (puppy.wp + 1 + (rnd() < 0.18 ? 1 : 0)) % PUPPY_WAYPOINTS.length;
         puppy.state = 'walk';
+        puppy._walkSpeed = puppy.speed * 0.25;
         puppyPlay('Walk', 0.28);
       }
     } else if (puppy.state === 'walk') {
@@ -2294,21 +2298,44 @@ export const vivariumUpdate = (() => {
       const wp = PUPPY_WAYPOINTS[puppy.wp];
       const dx = wp[0] - puppyRoot.position.x, dz = wp[1] - puppyRoot.position.z;
       const d = Math.hypot(dx, dz);
-      const move = puppy.speed * step;
-      if (d <= move + 0.02) {
+      // The rig faces +X: rotation.y = atan2(-dz, dx) turns +X onto (dx, dz).
+      const targetHeading = Math.atan2(-dz, dx);
+      puppy.heading = lerpAngle(puppy.heading, targetHeading, Math.min(1, step * 6.5));
+      const headingErr = Math.atan2(
+        Math.sin(targetHeading - puppy.heading),
+        Math.cos(targetHeading - puppy.heading)
+      );
+      // Pivot in place on sharp turns instead of sliding sideways across the ground.
+      const turnAlign = Math.max(0, Math.cos(headingErr));
+      const walkAction = puppyActions && puppyActions.Walk;
+      const walkWeight = walkAction ? Math.max(0.25, walkAction.getEffectiveWeight()) : 1.0;
+      const effectiveSpeed = puppy.speed * turnAlign * walkWeight;
+      const move = effectiveSpeed * step;
+      if (d <= Math.max(move, 0.04)) {
         puppyRoot.position.x = wp[0]; puppyRoot.position.z = wp[1];
         puppy.state = 'idle';
+        puppy._walkSpeed = 0;
         puppy.timer = rr(2.2, 5.8);
         const r = rnd();
-        puppyPlay(r < 0.5 ? 'Idle' : r < 0.82 ? 'LookAround' : 'Happy', 0.28);
+        const nextClip = r < 0.5 ? 'Idle' : r < 0.82 ? 'LookAround' : 'Happy';
+        if (nextClip === 'Happy' && puppyProc) {
+          puppyProc.bark();
+          if (puppy.clip !== 'Bark') puppyPlay('Happy', 0.28);
+        } else {
+          puppyPlay(nextClip, 0.28);
+        }
       } else {
         puppyRoot.position.x += dx / d * move;
         puppyRoot.position.z += dz / d * move;
-        // The rig faces +X: rotation.y = atan2(-dz, dx) turns +X onto (dx, dz).
-        puppy.heading = lerpAngle(puppy.heading, Math.atan2(-dz, dx), Math.min(1, step * 5.5));
+        puppy._walkSpeed = effectiveSpeed;
       }
     }
-    puppyRoot.position.y = 0.02;
+    // Snap the puppy to the ground so its feet plant properly on grass,
+    // verandas and slopes instead of hovering/sinking (fixed y = 0.02
+    // caused feet to float above uneven ground). uRootY in grass.js is 0.02,
+    // so keep that root offset above the sampled ground height.
+    const ground = getSupportHeight(puppyRoot.position.x, puppyRoot.position.z, puppyRoot.position.y);
+    puppyRoot.position.y = ground.y + 0.02;
     puppyRoot.rotation.y = puppy.heading;
 
     if (puppyFallbackShown) {
@@ -2319,7 +2346,13 @@ export const vivariumUpdate = (() => {
       puppyFallbackBody.rotation.x = trotting ? Math.sin(time * 11) * 0.03 : 0;
     }
     if (puppyMixer) {
-      if (puppyActions.Walk) puppyActions.Walk.setEffectiveTimeScale(1.35);
+      if (puppyActions.Walk) {
+        const refSpeed = puppy.speed > 0 ? puppy.speed : 0.44;
+        const speedRatio = puppy.state === 'walk'
+          ? Math.min(1.25, Math.max(0.65, (puppy._walkSpeed || refSpeed) / refSpeed))
+          : 1.0;
+        puppyActions.Walk.setEffectiveTimeScale(speedRatio);
+      }
       puppyMixer.update(step);
     }
     puppyProc.apply(step, time, false);
@@ -2334,7 +2367,7 @@ export const vivariumUpdate = (() => {
         if (!o.isMesh) return;
         o.frustumCulled = false; // skinned meshes move outside their bind-pose bounds
         const fur = /FurWeb/i.test(o.name);
-        o.castShadow = !fur;     // the 2.6M-triangle fur strands skip the 2048px shadow pass
+        o.castShadow = true;     // all meshes cast shadows so the puppy's coat reads as one solid shadow (no detached fur)
         o.receiveShadow = false;
         const mats = Array.isArray(o.material) ? o.material : [o.material];
         for (const m of mats) { if (m && 'envMapIntensity' in m) m.envMapIntensity = 0.85; }
@@ -2635,14 +2668,21 @@ export const vivariumUpdate = (() => {
   }
 
   function puppySetLabClip(name, silent) {
-    if (['Idle', 'Walk', 'Happy', 'LookAround', 'Bark'].indexOf(name) < 0) return false;
+    if (name === 'Bark') name = 'Happy';
+    if (['Idle', 'Walk', 'Happy', 'LookAround'].indexOf(name) < 0) return false;
     puppyLab.clip = name;
     if (!puppyLabOpen) return true;
-    if (name === 'Happy' || name === 'Bark') puppyPlayDogCall(false); // Bark also plays the sourced call when audio is on
-    puppyPlay(name, 0.2);
+    if (name === 'Happy') {
+      puppyPlayDogCall(false);
+      if (puppyProc) puppyProc.bark();
+      if (puppy.clip !== 'Bark' && puppy.barkLeft <= 0) puppyPlay('Happy', 0.2);
+    } else {
+      puppy.barkLeft = 0;
+      puppyPlay(name, 0.2);
+    }
     puppy.state = 'lab';
     puppyLabSyncClipButtons();
-    if (!silent) { const blurb = { Idle: 'Idle · breathing, ear & tail drift', Walk: 'Walk · diagonal trot in place', Happy: 'Happy · tail-wag & paw-prance loop', LookAround: 'LookAround · head turn & body sway', Bark: 'Bark · jaw-opening woofs (real lip, tongue, cavity & teeth)' }; puppyLabToast(blurb[name] || name); }
+    if (!silent) { const blurb = { Idle: 'Idle · breathing, ear & tail drift', Walk: 'Walk · diagonal trot in place', Happy: 'Happy · joyful bark (jaw, tongue & audio) then tail-wag loop', LookAround: 'LookAround · head turn & body sway' }; puppyLabToast(blurb[name] || name); }
     return true;
   }
 
