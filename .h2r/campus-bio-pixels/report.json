@@ -1,0 +1,49 @@
+{
+  "project": {
+    "framework": "unknown",
+    "typescript": false,
+    "tailwind": null,
+    "alias": null,
+    "indent": 2,
+    "libs": [],
+    "twValidator": false
+  },
+  "meta": {
+    "title": "College of Engineering Karunagappally — Full Campus 3D & FPS",
+    "description": null,
+    "fonts": [],
+    "externalCss": [],
+    "externalJs": [
+      "https://cdn.tailwindcss.com/3.4.17",
+      "https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js",
+      "https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js",
+      "https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/loaders/GLTFLoader.js",
+      "https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/loaders/DRACOLoader.js"
+    ],
+    "tailwindSource": {
+      "version": 3,
+      "via": "https://cdn.tailwindcss.com/3.4.17"
+    },
+    "tailwindConfig": null
+  },
+  "cleanup": {
+    "droppedClasses": {},
+    "jsHookClasses": {},
+    "unknownClasses": {},
+    "renamedTwClasses": 0,
+    "v4BorderColorFixes": 0,
+    "flattenedWrappers": 1,
+    "removedEmpty": 0,
+    "droppedIds": 36,
+    "droppedAttrs": {
+      "data-*": 23
+    }
+  },
+  "css": {
+    "keptSelectors": 322,
+    "droppedSelectors": 68
+  },
+  "parseErrors": [],
+  "customElements": [],
+  "missingAssets": []
+}

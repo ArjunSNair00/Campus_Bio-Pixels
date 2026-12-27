@@ -1,0 +1,31 @@
+{
+  "source": "C:\\Arjun\\Campus_Bio-Pixels\\index.html",
+  "css": [],
+  "sourceHash": "cee16f451c",
+  "project": "C:\\Arjun\\Campus_Bio-Pixels",
+  "styling": "css",
+  "outDir": "src/components/campus-bio-pixels",
+  "page": {
+    "file": "src/components/campus-bio-pixels/CampusBioPixelsPage.jsx",
+    "name": "CampusBioPixelsPage"
+  },
+  "assets": {
+    "dir": "public/campus-bio-pixels",
+    "url": "/campus-bio-pixels"
+  },
+  "components": {
+    "n16": "HudTopRight",
+    "n47": "HudDock",
+    "n81": "SpecPanel",
+    "n126": "PuppyLab"
+  },
+  "lists": {},
+  "icons": {
+    "i1": "Icon1"
+  },
+  "iconFonts": {},
+  "client": [],
+  "drop": [],
+  "image": "img",
+  "link": "a"
+}

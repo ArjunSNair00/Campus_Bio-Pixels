@@ -1,0 +1,12 @@
+{
+  "skills": {
+    "html-to-react": {
+      "computedHash": "af129351397eacfc7648a85b83ce297ba9e1e7ef5806a594d540db5e2c73449d",
+      "source": "skills.sh",
+      "sourceType": "well-known",
+      "sourceUrl": "https://skills.sh/p/899ZGAwJ1eQyiWcU",
+      "wellKnownDigest": "sha256:cfb741343137a9378f14a03f81172f793da7cbf718ef1404b27ac9d66500448b"
+    }
+  },
+  "version": 2
+}

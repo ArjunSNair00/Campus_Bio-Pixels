@@ -1,0 +1,138 @@
+# h2r outline: index.html
+# source ≈144.4k tok -> outline ≈1.6k tok | 191 elements, 12 lists, 1 svg (1 unique)
+# styling: css (source Tailwind v3 -> v4)
+# legend: nID element | ×N list{fields} rendered with .map | {field} bound to list data | iN svg icon | ⚡ behavior (behavior.md) | ≈nX same shape as nX | [~Nt] JSX size
+n0 body
+  n1 div#canvas-container ⚡ [~3.4kt]
+    n2 canvas#aw-sky ⚡
+    n3 div#crosshair ⚡
+    n4 div#top-left-overlay ⚡
+      n5 div.ui-brand-row
+        n6 span.ui-brand-logo "TinkerHub"
+        n7 span.ui-brand-sub "CE Karunagappally · Campus 3D"
+        n8 button#btn-mode-toggle[button] ⚡ "Enter FPS"
+      n9 p#mode-hint ⚡ "Drag to orbit · Scroll to zoom · Right-dr…"
+      n10 div#fps-stats.hidden (hidden) ⚡
+        n11 span ⚡ "Ground Level"
+        n12 span "Hits: 0"
+        n14 span "Weapon: Bio-Scanner"
+    n16 div#hud-top-right ⚡ [~492t]
+      n17 div#top-right-toolbar ⚡
+        n18 button.wpn-btn.btn-active[button] ⚡ ×10 list{dataWpn, wpnBtn, btnActive, tooltip, ariaPressed, label} [~500t] "[1] Bio-Scanner"
+      n28 div#scan-toast.hidden (hidden) ⚡
+      n29 div#fps-log
+        n30 div.fps-log-line
+          n31 span "Move / Sprint / Jump"
+          n32 kbd ×3 list{text} "WASD"
+        n35 div.fps-log-line
+          n36 span "Fire / Scan"
+          n37 kbd "Click"
+          n38 span "Weapons"
+          n39 kbd ×2 list{text} "Wheel"
+        n41 div.fps-log-line ⚡ ×2 list{label, text}
+          n42 span {label} "Unlock mouse for UI"
+          n43 kbd {text} "F"
+    n47 div#hud-dock ⚡ [~456t]
+      n48 div.dock-row.dock-locations
+        n49 span.dock-label "Location"
+        n50 div.dock-group
+          n51 button.loc-btn.btn-active[button] ⚡ ×8 list{btnActive, label} "Campus Map"
+      n59 div.dock-row.dock-secondary
+        n60 div.dock-group
+          n61 span.dock-label "Light"
+          n62 button.light-btn.btn-active[button] ⚡ ×4 list{btnActive, label} "Kerala Sun"
+        n66 div.dock-group
+          n67 button#btn-vivarium-rain[button] ⚡ ×3 list{id, tooltip, label} "Monsoon Rain: Off"
+    n70 div#lightning-flash ⚡
+    n71 div#scan-reticle.scan-reticle.hidden (hidden) ⚡
+      n72 i
+      n73 i
+      n74 i
+      n75 i
+      n76 span#scan-reticle-tag ⚡ "TRACKING"
+    n77 div#scan-tip.hidden (hidden) ⚡
+      n78 span#scan-tip-action ⚡ "CLICK TO FOCUS"
+      n79 span#scan-tip-name ⚡ ×2 list{id}
+    n81 aside#spec-panel.field-dossier.hidden (hidden) ⚡ [~757t] > n82 div.field-paper
+      n83 header.field-masthead
+        n84 div
+          n85 span.field-live-dot
+          n86 span#spec-live ⚡ "BIO-SCANNER · ANALYZING"
+        n87 button#spec-close[button] ⚡ "Release"
+      n88 div#spec-scroll ⚡ [~585t]
+        n89 div.field-meta
+          n90 span#spec-kind ⚡ "FLORA"
+          n91 span#spec-group ⚡ ×3 list{id}
+        n94 h2#spec-common ⚡
+        n95 p.field-science
+          n96 span ⚡
+          n97 span.field-family "·"
+        n99 div#spec-progress-track > n100 div#spec-progress ⚡
+        n101 button#spec-lab-btn[button] ⚡
+          i1
+          n102 span "Open Puppy Lab"
+        n103 p#spec-desc ⚡
+        n104 figure#spec-photo-wrap.hidden (hidden) ⚡
+          n105 img#spec-photo(puppy-reference.jpg "Reference photo of the real c…") ⚡
+          n106 figcaption#spec-photo-cap ⚡
+        n107 div#spec-profile-wrap.hidden (hidden) ⚡
+        n108 dl.field-details
+          n109 dt "Native range"
+          n110 dd ⚡
+          n111 dt "Size"
+          n112 dd ⚡
+          n113 dt "Habitat"
+          n114 dd ⚡
+          n115 dt ⚡ "Ecological role"
+          n116 dd ⚡
+          n117 dt "Behavior"
+          n118 dd ⚡
+        n119 div#spec-care-wrap.hidden (hidden) ⚡
+        n120 section.field-observation
+          n121 h4#spec-observation-title "Field observation"
+          n122 p#spec-fact ⚡
+        n123 footer.field-foot
+          n124 span#spec-telemetry ⚡ ×2 list{id}
+    n126 section#puppy-lab.hidden (hidden) ⚡ [~1.4kt]
+      n127 div.pl-top [~493t]
+        n128 div.pl-brand
+          n129 div.pl-logo "318"
+          n130 h1.pl-title "Puppy Lab Campus puppy · Canis lupus fami…"
+        n132 div.pl-viewbar [~394t]
+          n133 button.pl-btn.pl-mobile-tab[button] ⚡ ×9 list{className, type, tooltip, ariaPressed, label} "Photo & profile"
+          n142 label.pl-volume ⚡ "Level"
+          n144 button#pl-pup-audio.pl-btn[button] ⚡ "Hear pup call"
+        n145 button.pl-exit ⚡ "Return to campus"
+      n146 aside.pl-panel.pl-left > n147 div.pl-scroll ⚡
+        n148 h2.pl-section-head "PHOTO RECORD Profile from photos"
+        n150 figure.pl-photo-wrap
+          n151 img(puppy-reference.jpg "Reference photo of the real c…") ⚡
+          n152 figcaption "The real pup, photographed lying in leaf …"
+        n153 dl.pl-kv ⚡
+        n154 p.pl-note ⚡
+      n155 aside.pl-panel.pl-right [~514t] > n156 div.pl-scroll ⚡
+        n157 h2.pl-section-head "MEASURE Update the twin with real measure…"
+        n159 div.pl-measure
+          n160 label ⚡ "Age now (weeks)"
+          n161 input#pl-age[number] "e.g. 7" ⚡
+          n162 label ⚡ "Weight (kg)"
+          n163 input#pl-weight[number] "e.g. 4.2" ⚡
+          n164 button.pl-primary[button] ⚡ "Update twin"
+        n165 p.pl-note.pl-status ⚡ "Not measured yet: the twin assumes a typi…"
+        n166 div.pl-twin-card ⚡
+        n167 h2.pl-section-head.pl-mt "CARE Care for this age"
+        n169 div.pl-care ⚡
+        n170 h2.pl-section-head.pl-mt "IDENTIFICATION Scientific details"
+        n172 dl.pl-kv ⚡
+        n173 h2.pl-section-head.pl-mt "MODEL 3D twin telemetry"
+        n175 dl.pl-kv.pl-kv-mono ⚡
+        n176 p.pl-note ⚡
+        n177 p.pl-note ⚡ "Procedural campus ambience active · day b…"
+        n178 p.pl-audio-credit "Procedural ambience synthesized in-browse…"
+      n180 div.pl-dock
+        n181 div.pl-clipbar
+          n182 span.pl-dock-label "Pose / clip"
+          n183 button.pl-btn.btn-active ⚡ ×5 list{btnActive, label} "Idle"
+        n188 div.pl-hint "Drag to turn · Scroll to zoom · Only the …"
+      n189 div.pl-toast ⚡
+    n190 div ⚡

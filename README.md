@@ -20,3 +20,7 @@ Update: This is right now just a basic prototype of the 3d view of the campus, t
 Plan for future: 2D and 3D navigatable Atlas for Flora and Fauna in the campus
 
 <img width="100%" alt="chrome_67OCoELwMx" src="https://github.com/user-attachments/assets/3ee19e3e-1ff7-48a5-bce0-b40ca6e04481" />
+
+## Running locally
+
+Serve the repository folder over HTTP (for example `python -m http.server`) and open `index.html`. Keep `assets/` and `vendor/` beside `index.html`: fonts, the puppy reference photo, the Draco puppy model/decoders and bark audio live in `assets/`, and the vendored AllWeatherJS sky bundle lives in `vendor/`.
