@@ -131,6 +131,28 @@
       border-color: rgba(110, 231, 183, 0.34) !important;
       color: #d1fae5 !important; font-weight: 600;
     }
+
+    #hud-dock .dock-time-group { gap: 5px; }
+    #hud-dock #tod {
+      -webkit-appearance: none; appearance: none;
+      width: 112px; height: 4px; border-radius: 999px; cursor: pointer;
+      background: linear-gradient(90deg, #1e3a5f 0%, #f5a623 50%, #1e3a5f 100%);
+      outline: none; margin: 0 2px;
+    }
+    #hud-dock #tod::-webkit-slider-thumb {
+      -webkit-appearance: none; appearance: none;
+      width: 12px; height: 12px; border-radius: 50%;
+      background: #fef3c7; border: 2px solid #0f172a;
+      box-shadow: 0 0 0 1px rgba(254, 243, 199, 0.55);
+    }
+    #hud-dock #tod::-moz-range-thumb {
+      width: 12px; height: 12px; border-radius: 50%;
+      background: #fef3c7; border: 2px solid #0f172a;
+    }
+    #hud-dock #tod-clock {
+      font: 600 10.5px/1.1 'Inter', system-ui, sans-serif;
+      color: rgba(254, 243, 199, 0.9); min-width: 34px; letter-spacing: .02em;
+    }
     #hud-dock #btn-vivarium-rain.btn-active {
       background: rgba(251, 191, 36, 0.16) !important;
       border-color: rgba(251, 191, 36, 0.38) !important;
@@ -209,6 +231,30 @@
       gap: 6px !important;
     }
     body.fps-mode #top-right-toolbar > :not(.wpn-btn) { display: none !important; }
+    body.fps-mode #top-right-toolbar > #btn-spawn-bike {
+      display: inline-flex !important; align-items: center;
+      background: rgba(10, 15, 28, 0.72);
+      backdrop-filter: blur(10px);
+      -webkit-backdrop-filter: blur(10px);
+      border: 1px solid rgba(255, 255, 255, 0.18);
+      border-radius: 9999px;
+      padding: 4px 10px;
+      font-size: 11px;
+      line-height: 1.25;
+      white-space: nowrap;
+      color: #f8fafc;
+      box-shadow: 0 4px 14px rgba(0, 0, 0, 0.28);
+    }
+    body.fps-mode #top-right-toolbar > #btn-spawn-bike:hover {
+      background: rgba(255, 255, 255, 0.14);
+      color: #fff;
+    }
+    body.fps-mode #top-right-toolbar > #btn-spawn-bike.btn-active {
+      background: rgba(110, 231, 183, 0.16) !important;
+      color: #d1fae5 !important;
+      border-color: rgba(110, 231, 183, 0.34) !important;
+      font-weight: 600;
+    }
     body.fps-mode #top-right-toolbar .wpn-btn {
       background: rgba(10, 15, 28, 0.72);
       backdrop-filter: blur(10px);
@@ -240,3 +286,106 @@
     #spec-lab-btn:hover { filter: brightness(1.07); }
     #spec-lab-btn:active { transform: scale(.985); }
     #spec-photo:hover { filter: brightness(1.08); }
+
+    /* Open-world minimap, full map overlay & vehicle HUD */
+    #ow-minimap {
+      position: absolute; left: 14px; bottom: 88px; z-index: 24; right: auto;
+      width: 172px; height: 172px; border-radius: 50%;
+      overflow: hidden; cursor: pointer;
+      border: 2px solid rgba(255, 255, 255, 0.3);
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.38);
+      background: #0a1922;
+    }
+    #ow-minimap canvas { display: block; width: 100%; height: 100%; }
+    #ow-mm-dist {
+      position: absolute; left: 50%; bottom: 8px; transform: translateX(-50%);
+      white-space: nowrap; padding: 2px 7px; border-radius: 999px;
+      background: rgba(8, 15, 24, 0.78); color: #e0f2fe;
+      font: 600 9.5px/1.2 'Inter', system-ui, sans-serif;
+      pointer-events: none;
+    }
+    #ow-fullmap {
+      position: fixed; inset: 0; z-index: 70;
+      background: rgba(6, 16, 24, 0.82);
+      -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px);
+      display: flex; align-items: center; justify-content: center; padding: 16px;
+    }
+    #ow-fullmap[hidden] { display: none !important; }
+    #ow-fm-card {
+      background: #0f1b24; border: 1px solid rgba(255, 255, 255, 0.2);
+      border-radius: 14px; padding: 12px; max-width: 96vw; max-height: 92vh;
+      display: flex; flex-direction: column; gap: 10px;
+      color: #e2e8f0; font-family: 'Inter', system-ui, sans-serif;
+      box-shadow: 0 24px 60px rgba(0, 0, 0, 0.45);
+    }
+    #ow-fm-top { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between; font-size: 12px; }
+    #ow-fm-info { color: #94a3b8; font-size: 11px; flex: 1; text-align: center; }
+    .ow-fm-actions { display: flex; gap: 6px; }
+    .ow-fm-actions button {
+      padding: 5px 9px; border-radius: 7px;
+      border: 1px solid rgba(255, 255, 255, 0.18);
+      background: rgba(255, 255, 255, 0.08); color: #e2e8f0;
+      font: 600 11px/1.1 'Inter', system-ui, sans-serif; cursor: pointer;
+    }
+    .ow-fm-actions button:hover:not(:disabled) { background: rgba(255, 255, 255, 0.16); }
+    .ow-fm-actions button:disabled { opacity: 0.4; cursor: default; }
+    #ow-fm-canvas {
+      display: block; max-width: min(78vw, 680px); max-height: 70vh;
+      border-radius: 10px; border: 1px solid rgba(255, 255, 255, 0.16);
+      cursor: crosshair; background: #0a1922;
+    }
+    body.driving #fps-log { opacity: 0.3; }
+    @media (max-width: 860px) {
+      #ow-minimap { width: 128px; height: 128px; bottom: 138px; left: 10px; right: auto; }
+    }
+
+
+/* Vehicle proximity prompt */
+#ow-vehicle-hint {
+  position: fixed; left: 50%; bottom: 104px; transform: translateX(-50%);
+  z-index: 26; padding: 7px 14px; border-radius: 999px;
+  background: rgba(8, 15, 24, 0.82); border: 1px solid rgba(110, 231, 183, 0.45);
+  color: #e0f2fe; font: 600 12px/1.2 'Inter', system-ui, sans-serif;
+  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.35); pointer-events: none; white-space: nowrap;
+}
+#ow-vehicle-hint[hidden] { display: none !important; }
+#ow-vehicle-hint kbd {
+  display: inline-block; margin: 0 3px; padding: 1px 6px; border-radius: 4px;
+  background: rgba(110, 231, 183, 0.2); border: 1px solid rgba(110, 231, 183, 0.5); color: #a7f3d0; font: 700 11px monospace;
+}
+body.driving #crosshair { opacity: 0 !important; }
+
+
+    /* cek_open-world weapon HUD: ammo pill, gun crosshair, hit marker */
+    #sr-hud {
+      position: absolute; bottom: 86px; left: 50%; transform: translateX(-50%); z-index: 21;
+      display: flex; align-items: baseline; gap: 10px; pointer-events: none;
+      padding: 6px 14px; border-radius: 12px;
+      background: rgba(8, 15, 24, 0.62);
+      -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px);
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      box-shadow: 0 8px 22px rgba(0, 0, 0, 0.3);
+      font-family: 'Inter', system-ui, sans-serif; color: #f8fafc; white-space: nowrap;
+    }
+    #sr-hud[hidden] { display: none !important; }
+    body:not(.fps-mode) #sr-hud { display: none !important; }
+    #sr-wn { font: 700 12px/1 'Inter', system-ui, sans-serif; letter-spacing: .04em; color: #fde68a; }
+    #sr-am { font: 600 13px/1 'ui-monospace', Menlo, Consolas, monospace; color: #fff; }
+    #sr-sc { font: 500 10px/1 'Inter', system-ui, sans-serif; color: rgba(203, 213, 225, 0.72); }
+    #sr-cross {
+      position: absolute; left: 50%; top: 50%; z-index: 14; pointer-events: none;
+      width: 6px; height: 6px; margin: -3px 0 0 -3px; border-radius: 9999px;
+      background: rgba(248, 250, 252, 0.95);
+      box-shadow: 0 0 6px rgba(0, 0, 0, 0.85), 0 0 0 1.5px rgba(0, 0, 0, 0.35);
+    }
+    #sr-cross[hidden] { display: none !important; }
+    body:not(.fps-mode) #sr-cross { display: none !important; }
+    #sr-mark {
+      position: absolute; left: 50%; top: 50%; z-index: 14; pointer-events: none;
+      width: 26px; height: 26px; margin: -13px 0 0 -13px; opacity: 0;
+      transition: opacity .12s linear;
+      background:
+        linear-gradient(45deg, transparent 42%, #fff 42%, #fff 58%, transparent 58%),
+        linear-gradient(-45deg, transparent 42%, #fff 42%, #fff 58%, transparent 58%);
+      filter: drop-shadow(0 0 3px rgba(0, 0, 0, 0.9));
+    }

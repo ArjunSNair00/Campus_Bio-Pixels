@@ -318,3 +318,5 @@ import { camera } from '../renderer.js';
 
     return { init, apply, bark, force, state, refs, _P: P };
   })();
+
+if (typeof window !== 'undefined') window.__campusPuppyProc = { puppyProc, dispose() {} };

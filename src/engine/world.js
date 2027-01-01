@@ -1,788 +1,841 @@
-// Campus geometry: ground, roads, buildings, pond, swamp and trees.
-// Extracted from the original single-file campus application.
-
-import { bambooTex, barkTex, foliageTex, grassTex, matAsphalt, matAwningRoof, matClayRoof, matCol, matConcrete, matCourt, matCupolaRoof, matDarkWood, matFlatRoof, matGlass, matMetalRoof, matOrangePlinth, matPavWall, matPaver, matPole, matRecessed, matTurf, matWall, matWater, matWhiteTrim, reedTex, wallConcBump, wallConcMap } from './materials.js';
+// Campus geometry on the cek_open-world GeoJSON layout (A Block E-shape,
+// B/C/D blocks, canteen, guard house, chem lab, grounds, trees).
+import {
+  matAsphalt, matAwningRoof, matClayRoof, matCol, matConcrete, matCourt, matCupolaRoof,
+  matDarkWood, matFlatRoof, matGlass, matMetalRoof, matOrangePlinth, matPavWall, matPaver,
+  matPole, matRecessed, matTurf, matWall, matWater, matWhiteTrim,
+} from './materials.js';
+import { TEX as owTEX, plasterMat, contactShadowTex as owContactShadowTex } from './openWorldTextures.js';
+import { injectDistanceFog } from './distanceFog.js';
 import { scene } from './renderer.js';
 import { createGrassTex, createSignboardTex } from './textures.js';
+import {
+  B, CHEM_LAB, CAMPUS_Y, DR, GATE, HARDSCAPE, PARKING_SHED, POND_SMALL, PUPPY_ZONE, Z, getTerrainHeight,
+  inBuilding, rnd, segd,
+} from '../world/layout.js';
+import { recycleHmrModule, registerHmrModule, disposeObject3D } from './hmrState.js';
 
-    // =========================================================================
-    // 5. GEOMETRY HELPERS & COLLISION / WALKABLE ZONES
-    // =========================================================================
-    export const solidBoxes = [];
-    export const walkableZones = [];
+// Tear down the previous module instance BEFORE anything is created on re-evaluation.
+recycleHmrModule('World');
 
-    function registerSolid(cx, cy, cz, w, h, d) {
-      solidBoxes.push({
-        minX: cx - w / 2, maxX: cx + w / 2,
-        minY: cy - h / 2, maxY: cy + h / 2,
-        minZ: cz - d / 2, maxZ: cz + d / 2
-      });
+// Track every listener this module registers so dispose can remove them after HMR.
+const _hmrListeners = [];
+function _hmrOn(target, type, fn, opts) {
+  target.addEventListener(type, fn, opts);
+  _hmrListeners.push([target, type, fn, opts]);
+  return fn;
+}
+function _hmrOffAll() {
+  for (let i = _hmrListeners.length - 1; i >= 0; i--) {
+    const [t, ty, fn, o] = _hmrListeners[i];
+    try { t.removeEventListener(ty, fn, o); } catch (err) {}
+  }
+  _hmrListeners.length = 0;
+}
+
+export const solidBoxes = [];
+export const walkableZones = [];
+export const destructibles = [];
+export const treeKeepouts = [];
+export const grassClear = []; // non-solid footprints that must stay grass-free (lawn slabs, etc.)
+export const streetLampLights = [];
+export const pondWater = new THREE.Mesh();
+export const swampWater = new THREE.Mesh();
+export const campus = new THREE.Group();
+campus.name = 'Campus';
+scene.add(campus);
+export const AX = -0.15, AZ = -0.5;
+const gy = (x, z) => getTerrainHeight(x, z);
+
+// Soft dark contact-AO pad under each building base (opacity 0.45, depthWrite off,
+// polygonOffset on) so walls never look like they float. The shared material's
+// opacity is faded with camera distance in vivarium.js so the pads disappear in
+// the aerial view instead of reading through the haze.
+export const campusContactAoMat = new THREE.MeshBasicMaterial({
+  map: owContactShadowTex, transparent: true, opacity: 0.45, depthWrite: false,
+  polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2,
+  toneMapped: false,
+});
+function addContactAO(x, z, w, d, rotY = 0, lift = 0.07) {
+  const g = new THREE.PlaneGeometry(w, d);
+  g.rotateX(-Math.PI / 2);
+  const m = new THREE.Mesh(g, campusContactAoMat);
+  m.position.set(x, gy(x, z) + lift, z);
+  m.rotation.y = rotY;
+  m.renderOrder = 1;
+  m.name = 'BuildingContactAO';
+  campus.add(m);
+  return m;
+}
+
+
+
+function registerSolid(cx, cy, cz, w, h, d) {
+  solidBoxes.push({
+    minX: cx - w / 2, maxX: cx + w / 2,
+    minY: cy - h / 2, maxY: cy + h / 2,
+    minZ: cz - d / 2, maxZ: cz + d / 2,
+  });
+}
+function markDestructible(mesh, hp = 1) {
+  mesh.userData.destructible = true;
+  mesh.userData.hp = hp;
+  mesh.userData.maxHp = hp;
+  destructibles.push(mesh);
+  return mesh;
+}
+function addBox(parent, w, h, d, x, y, z, mat, cast = true, receive = true, solid = false) {
+  const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
+  m.position.set(x, y, z);
+  m.castShadow = cast; m.receiveShadow = receive;
+  parent.add(m);
+  if (solid) {
+    registerSolid(x, y, z, w, h, d);
+    markDestructible(m, w * h * d > 80 ? 2 : 1);
+  }
+  return m;
+}
+function addCol(parent, rt, rb, h, x, y, z, mat = matCol, solid = false) {
+  const m = new THREE.Mesh(new THREE.CylinderGeometry(rt, rb, h, 18), mat);
+  m.position.set(x, y, z);
+  m.castShadow = true; m.receiveShadow = true;
+  parent.add(m);
+  if (solid) { registerSolid(x, y, z, rt * 2 + 0.2, h, rt * 2 + 0.2); markDestructible(m, 1); }
+  return m;
+}
+function signTex(lines, sizes, bg) {
+  const c = document.createElement('canvas'); c.width = 512; c.height = 128;
+  const ctx = c.getContext('2d');
+  ctx.fillStyle = bg || '#1e3a8a'; ctx.fillRect(0, 0, 512, 128);
+  ctx.fillStyle = '#f8fafc'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  lines.forEach((ln, i) => { ctx.font = 'bold ' + (sizes[i] || 34) + 'px Arial,sans-serif'; ctx.fillText(ln, 256, ((i + 1) / (lines.length + 1)) * 128); });
+  const t = new THREE.CanvasTexture(c); t.anisotropy = 4; t.needsUpdate = true;
+  return t;
+}
+function addSign(parent, lines, sizes, w, h, x, y, z, ry = 0, bg) {
+  const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshStandardMaterial({ map: signTex(lines, sizes, bg), roughness: 0.5, side: THREE.DoubleSide }));
+  m.position.set(x, y, z); m.rotation.y = ry; parent.add(m);
+  return m;
+}
+
+// =========================================================================
+// Hardscape: forecourt paver, compound walls & gate, roads
+// =========================================================================
+// Compound wall uses cek's warm cream plaster (TX_COMP) with weathered detail.
+const matCompoundWall = plasterMat(0xefe5d4);
+matCompoundWall.bumpMap = owTEX.concrete;
+matCompoundWall.bumpScale = 0.015;
+matCompoundWall.needsUpdate = true;
+const matGateGold = new THREE.MeshStandardMaterial({ color: 0xc99a2e, roughness: 0.34, metalness: 0.78 });
+
+// Box geometry with world-metre tiling UVs (so textures repeat instead of
+// stretching over long roads, footpaths and aprons).
+function tileBoxGeo(w, h, d, tile = 2.4) {
+  const geo = new THREE.BoxGeometry(w, h, d);
+  const uv = geo.attributes.uv;
+  const dims = [[d, h], [d, h], [w, d], [w, d], [w, h], [w, h]];
+  for (let f = 0; f < 6; f++) {
+    const [su, sv] = dims[f];
+    for (let i = 0; i < 4; i++) {
+      const k = f * 4 + i;
+      uv.setXY(k, uv.getX(k) * su / tile, uv.getY(k) * sv / tile);
     }
+  }
+  return geo;
+}
+function addClearBox(x, z, w, d, pad = 0.25) {
+  grassClear.push({ minX: x - w / 2 - pad, maxX: x + w / 2 + pad, minZ: z - d / 2 - pad, maxZ: z + d / 2 + pad });
+}
 
-    export const destructibles = [];
-    function markDestructible(mesh, hp = 1) {
-      mesh.userData.destructible = true;
-      mesh.userData.hp = hp;
-      mesh.userData.maxHp = hp;
-      destructibles.push(mesh);
-      return mesh;
+// interlock paver forecourt outside the gate
+{
+  const F = HARDSCAPE.forecourt;
+  const fx = F.x, fz = F.z, fy = gy(fx, fz) + 0.045;
+  const pv = new THREE.Mesh(tileBoxGeo(F.w, 0.08, F.d, 12.8), matPaver);
+  pv.position.set(fx, fy, fz); pv.receiveShadow = true; campus.add(pv);
+  addClearBox(fx, fz, F.w, F.d, 0.3);
+}
+function addRoad(x1, z1, x2, z2, width = 6.4) {
+  const dx = x2 - x1, dz = z2 - z1, len = Math.hypot(dx, dz), ang = Math.atan2(dx, dz);
+  const cx = (x1 + x2) / 2, cz = (z1 + z2) / 2, y = gy(cx, cz) + 0.05;
+  const g = new THREE.Group();
+  g.position.set(cx, y, cz); g.rotation.y = ang;
+  const road = new THREE.Mesh(new THREE.BoxGeometry(width, 0.08, len), matAsphalt);
+  road.receiveShadow = true; g.add(road);
+  for (const side of [-1, 1]) {
+    const curb = new THREE.Mesh(new THREE.BoxGeometry(0.25, 0.14, len), matConcrete);
+    curb.position.set(side * (width / 2 + 0.12), 0.03, 0); curb.receiveShadow = true; g.add(curb);
+  }
+  for (let d = -len / 2 + 1.8; d < len / 2 - 1.2; d += 3.6) {
+    const dash = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.02, 1.6), matWhiteTrim);
+    dash.position.set(0, 0.05, d); g.add(dash);
+  }
+  campus.add(g);
+}
+addRoad(-268.5, 0.4, -28.0, 0.4, 6.4);
+addRoad(-28.0, 0.4, -28.0, 100.2, 4.6);
+addRoad(-233.75, -2.8, -233.75, -38.0, 3.2);
+
+// Cek footpaths flanking the main college road: two interlock paver strips
+// with outer concrete kerbs, plus the circular paver apron at A Block.
+{
+  const fp = HARDSCAPE.footpath;
+  const len = fp.x2 - fp.x1, cx = (fp.x1 + fp.x2) / 2;
+  for (const side of [-1, 1]) {
+    const zPav = fp.z + side * fp.span;
+    const py = gy(cx, zPav);
+    const strip = new THREE.Mesh(tileBoxGeo(len, 0.16, fp.width, 12.8), matPaver);
+    strip.position.set(cx, py + 0.075, zPav); strip.receiveShadow = true; campus.add(strip);
+    const zKerb = fp.z + side * (fp.span + fp.kerbOff);
+    const kerb = new THREE.Mesh(tileBoxGeo(len, 0.18, fp.kerbW, 4.0), matConcrete);
+    kerb.position.set(cx, gy(cx, zKerb) + 0.085, zKerb); kerb.receiveShadow = true; campus.add(kerb);
+  }
+  addClearBox(cx, fp.z, len, (fp.span + fp.kerbOff + fp.kerbW / 2) * 2, 0.3);
+}
+{
+  const A = HARDSCAPE.apron;
+  const geo = new THREE.CircleGeometry(A.r, 56).rotateX(-Math.PI / 2);
+  const uv = geo.attributes.uv;
+  const rep = (A.r * 2) / 12.8;
+  for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * rep, uv.getY(i) * rep);
+  const apron = new THREE.Mesh(geo, matPaver);
+  apron.position.set(A.x, gy(A.x, A.z) + 0.045, A.z); apron.receiveShadow = true; campus.add(apron);
+  grassClear.push({ x: A.x, z: A.z, rx: A.r + 0.15, rz: A.r + 0.15 });
+  // outer paver kerb ring
+  const ring = new THREE.Mesh(new THREE.RingGeometry(A.r - 0.02, A.r + 0.2, 56).rotateX(-Math.PI / 2), matConcrete);
+  ring.position.set(A.x, gy(A.x, A.z) + 0.052, A.z); ring.receiveShadow = true; campus.add(ring);
+}
+// parking apron
+{
+  const PK = HARDSCAPE.parking;
+  const p = new THREE.Mesh(tileBoxGeo(PK.w, 0.1, PK.d, 4.0), matConcrete);
+  addContactAO(PARKING_SHED.x, PARKING_SHED.z, 12.6, 16.0);
+  p.position.set(PARKING_SHED.x, gy(PARKING_SHED.x, PARKING_SHED.z) + 0.05, PARKING_SHED.z); p.receiveShadow = true; campus.add(p);
+  addClearBox(PK.x, PK.z, PK.w, PK.d, 0.25);
+  const roof = new THREE.Mesh(new THREE.BoxGeometry(7.8, 0.18, 11.2), matMetalRoof);
+  roof.position.set(PARKING_SHED.x, gy(PARKING_SHED.x, PARKING_SHED.z) + 2.85, PARKING_SHED.z); roof.castShadow = true; campus.add(roof);
+  for (const dx of [-3.4, 3.4]) for (const dz of [-4.8, -1.6, 1.6, 4.8]) {
+    addCol(campus, 0.1, 0.1, 2.8, PARKING_SHED.x + dx, gy(PARKING_SHED.x, PARKING_SHED.z) + 1.4, PARKING_SHED.z + dz, matMetalRoof);
+  }
+}
+// small pond behind the parking shed
+{
+  const p = POND_SMALL;
+  const disc = new THREE.Mesh(new THREE.CircleGeometry(p.r, 28).rotateX(-Math.PI / 2), matWater);
+  disc.position.set(p.x, gy(p.x, p.z) + 0.06, p.z); disc.receiveShadow = true; campus.add(disc);
+}
+// Box with world-metre UVs so the plaster texture tiles evenly on every wall length.
+function addWallBox(w, h, d, x, y, z, ry = 0, mat = matCompoundWall) {
+  const geo = new THREE.BoxGeometry(w, h, d);
+  const uv = geo.attributes.uv;
+  const dims = [[d, h], [d, h], [w, d], [w, d], [w, h], [w, h]];
+  const tile = 3.4;
+  for (let f = 0; f < 6; f++) {
+    const [su, sv] = dims[f];
+    for (let i = 0; i < 4; i++) {
+      const k = f * 4 + i;
+      uv.setXY(k, uv.getX(k) * su / tile, uv.getY(k) * sv / tile);
     }
+  }
+  const m = new THREE.Mesh(geo, mat);
+  m.position.set(x, y, z); m.rotation.y = ry;
+  m.castShadow = true; m.receiveShadow = true;
+  campus.add(m);
+  return m;
+}
+// compound wall west of campus with inward curve to the gate
+function wallSeg(x1, z1, x2, z2) {
+  const dx = x2 - x1, dz = z2 - z1, len = Math.hypot(dx, dz) + 0.12, ang = Math.atan2(dx, dz);
+  const cx = (x1 + x2) / 2, cz = (z1 + z2) / 2, wy = gy(cx, cz);
+  addWallBox(0.5, 2.2, len, cx, wy + 1.1, cz, ang);
+}
+// Front boundary only (cek_open-world.html has no walls on the N/E/S sides):
+// north wing (-70..-12.5) and south wing (14..52) along the road at x=-277.
+wallSeg(-277, -70, -277, -12.5);
+wallSeg(-277, 14.0, -277, 52);
+// inward curves to gate pillars at x = -268.5 (gate along z=0.4)
+for (let i = 0; i < 8; i++) {
+  const a0 = (i / 8) * Math.PI / 2, a1 = ((i + 1) / 8) * Math.PI / 2;
+  wallSeg(-277.0 + Math.sin(a0) * 8.5, -12.5 + (1 - Math.cos(a0)) * 8.3, -277.0 + Math.sin(a1) * 8.5, -12.5 + (1 - Math.cos(a1)) * 8.3);
+  wallSeg(-277.0 + Math.sin(a0) * 8.5, 14.0 - (1 - Math.cos(a0)) * 9.0, -277.0 + Math.sin(a1) * 8.5, 14.0 - (1 - Math.cos(a1)) * 9.0);
+}
+const gatePillars = [];
+for (const gz of [-4.2, 5.0]) {
+  const py = gy(-268.5, gz);
+  addBox(campus, 1.1, 3.4, 1.1, -268.5, py + 1.7, gz, matWall);
+  addBox(campus, 1.35, 0.3, 1.35, -268.5, py + 3.55, gz, matOrangePlinth);
+  gatePillars.push([-268.5, gz]);
+}
+// wrought iron gate wings with gold finial balls (cek)
+for (const [a, b] of [[-9.2, -4.6], [5.4, 10.0]]) {
+  for (let z = a; z <= b; z += 0.45) addBox(campus, 0.08, 2.2, 0.08, -268.5, gy(-268.5, z) + 1.1, z, matRecessed, false, false);
+  for (const y of [0.4, 1.9]) addBox(campus, 0.1, 0.12, b - a, -268.5, gy(-268.5, (a + b) / 2) + y, (a + b) / 2, matRecessed, false, false);
+  for (let z = a + 1; z < b; z += 2) {
+    const s = new THREE.Mesh(new THREE.SphereGeometry(0.26, 12, 8), matGateGold);
+    s.position.set(-268.6, gy(-268.5, z) + 2.3, z); s.castShadow = true; campus.add(s);
+  }
+}
+// wall name plaques on the west wing (cek text panels facing the road)
+function addWallPlaque(z, lines, w = 9.5, h = 1.8, bg = '#4a1210', fg = '#f2c14e') {
+  const c = document.createElement('canvas'); c.width = 1024; c.height = Math.max(128, Math.round(1024 * h / w));
+  const g = c.getContext('2d');
+  g.fillStyle = bg; g.fillRect(0, 0, c.width, c.height);
+  g.fillStyle = fg; g.textAlign = 'center'; g.textBaseline = 'middle';
+  lines.forEach((t, i) => {
+    let px = c.height / lines.length * (i ? 0.6 : 0.8);
+    g.font = `700 ${px}px Georgia,serif`;
+    px *= Math.min(1, 960 / Math.max(1, g.measureText(t).width));
+    g.font = `700 ${px}px Georgia,serif`;
+    g.fillText(t, 512, c.height * (i + 0.5) / lines.length);
+  });
+  const tex = new THREE.CanvasTexture(c);
+  tex.encoding = THREE.sRGBEncoding; tex.anisotropy = 4; tex.needsUpdate = true;
+  const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshStandardMaterial({ map: tex, roughness: 0.7, metalness: 0.0 }));
+  m.position.set(-277.32, gy(-277, z) + 1.15, z); m.rotation.y = -Math.PI / 2;
+  campus.add(m);
+  return m;
+}
+addWallPlaque(-19, ['COLLEGE OF ENGINEERING', 'KARUNAGAPPALLY', 'Govt. of Kerala, Managed by IHRD']);
+addWallPlaque(21, ['COLLEGE OF ENGINEERING', 'KARUNAGAPPALLY', 'Govt. of Kerala, Managed by IHRD']);
+// main entrance sign arch above the gate
+{
+  const gy0 = gy(-268.5, 0.4);
+  addBox(campus, 0.5, 0.4, 16, -268.5, gy0 + 5.0, 0.4, matOrangePlinth);
+  addSign(campus, ['COLLEGE OF ENGINEERING', 'KARUNAGAPPALLY'], [40, 30], 8.8, 1.5, -268.2, gy0 + 5.0, 0.4, Math.PI / 2);
+}
 
-    function addBox(parent, w, h, d, x, y, z, mat, cast = true, receive = true) {
-      const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
-      m.position.set(x, y, z);
-      m.castShadow = cast; m.receiveShadow = receive;
-      parent.add(m);
-      if (parent !== campus || y > 0.25) markDestructible(m, w * h * d > 80 ? 2 : 1);
-      return m;
+// =========================================================================
+// Generic building builder
+// =========================================================================
+function addWindows(parent, x, z, w, d, floors, h, baseY, floorH, opts = {}) {
+  const winMat = matGlass;
+  const yStart = baseY + 2.0;
+  for (let f = 0; f < floors; f++) {
+    const wy = yStart + f * floorH;
+    if (wy + 0.8 > baseY + h) break;
+    // west & east faces (z varies)
+    const nz = Math.max(1, Math.floor(d / 3.4));
+    for (let i = 0; i < nz; i++) {
+      const zz = z - d / 2 + (i + 0.5) * (d / nz);
+      if (opts.west !== false) addBox(parent, 0.12, 1.35, 1.15, x - w / 2 - 0.04, wy, zz, winMat, false, false);
+      if (opts.east !== false) addBox(parent, 0.12, 1.35, 1.15, x + w / 2 + 0.04, wy, zz, winMat, false, false);
     }
-
-    // Scale a box/plane's 0..1 UVs to a real-world tiling density (su x sv).
-    function scaleBoxUV(mesh, su, sv) {
-      const uv = mesh.geometry.attributes.uv;
-      for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * su, uv.getY(i) * sv);
-      uv.needsUpdate = true;
+    // north & south faces (x varies)
+    const nx = Math.max(1, Math.floor(w / 3.4));
+    for (let i = 0; i < nx; i++) {
+      const xx = x - w / 2 + (i + 0.5) * (w / nx);
+      if (opts.north !== false) addBox(parent, 1.15, 1.35, 0.12, xx, wy, z - d / 2 - 0.04, winMat, false, false);
+      if (opts.south !== false) addBox(parent, 1.15, 1.35, 0.12, xx, wy, z + d / 2 + 0.04, winMat, false, false);
     }
+  }
+}
 
-    function addCol(parent, rt, rb, h, x, y, z, mat = matCol) {
-      const m = new THREE.Mesh(new THREE.CylinderGeometry(rt, rb, h, 18), mat);
-      m.position.set(x, y, z);
-      m.castShadow = true; m.receiveShadow = true;
-      parent.add(m);
-      markDestructible(m, 1);
-      return m;
+function addBuilding(x, z, w, d, floors, roofType = 'flat', opts = {}) {
+  const y0 = gy(x, z);
+  const floorH = opts.floorH || 3.4;
+  const h = floors * floorH;
+  const g = new THREE.Group(); campus.add(g);
+  const wallMat = opts.wallMat || matWall;
+  // plinth
+  addBox(g, w + 0.6, 0.35, d + 0.6, x, y0 + 0.175, z, matConcrete, false, true, false);
+  const baseY = y0 + 0.35;
+  // main walls
+  addBox(g, w, h, d, x, baseY + h / 2, z, wallMat, true, true, true);
+  // floor bands
+  for (let f = 1; f < floors; f++) addBox(g, w + 0.16, 0.18, d + 0.16, x, baseY + f * floorH, z, matWhiteTrim, false, true);
+  addBox(g, w + 0.24, 0.22, d + 0.24, x, baseY + h, z, matWhiteTrim, false, true);
+  addWindows(g, x, z, w, d, floors, h, baseY, floorH, opts);
+  addContactAO(x, z, w + 4.2, d + 4.2);
+  // roof
+  if (roofType === 'metal') {
+    const rh = 2.2, shape = new THREE.Shape();
+    shape.moveTo(-(w / 2 + 0.55), 0); shape.lineTo(w / 2 + 0.55, 0); shape.lineTo(0, rh); shape.closePath();
+    const geo = new THREE.ExtrudeGeometry(shape, { depth: d + 0.7, bevelEnabled: false });
+    geo.translate(0, 0, -(d + 0.7) / 2);
+    const roof = new THREE.Mesh(geo, matMetalRoof);
+    roof.position.set(x, baseY + h + 0.1, z); roof.castShadow = true; roof.receiveShadow = true; g.add(roof);
+  } else if (roofType === 'tile') {
+    const roof = new THREE.Mesh(new THREE.CylinderGeometry(0.7071, 0.7071, 1, 4).rotateY(Math.PI / 4).scale(w + 1.3, 1.7, d + 1.3), matClayRoof);
+    roof.position.set(x, baseY + h + 0.95, z); roof.castShadow = true; g.add(roof);
+  } else {
+    // flat roof with parapet
+    addBox(g, w + 0.1, 0.16, d + 0.1, x, baseY + h + 0.18, z, matFlatRoof, false, true);
+    const pw = 0.22, ph = 0.72;
+    addBox(g, w + 0.24, ph, pw, x, baseY + h + 0.3 + ph / 2, z - d / 2 - 0.02, wallMat, false, true);
+    addBox(g, w + 0.24, ph, pw, x, baseY + h + 0.3 + ph / 2, z + d / 2 + 0.02, wallMat, false, true);
+    addBox(g, pw, ph, d + 0.24, x - w / 2 - 0.02, baseY + h + 0.3 + ph / 2, z, wallMat, false, true);
+    addBox(g, pw, ph, d + 0.24, x + w / 2 + 0.02, baseY + h + 0.3 + ph / 2, z, wallMat, false, true);
+  }
+  return g;
+}
+
+// =========================================================================
+// A BLOCK (Administration & Library) - full cek_open-world architectural
+// detail mapped to the GeoJSON E-shape footprint (spine 62 m N-S x 13.3 m):
+// split rear core around the open central stairwell, 3 walkable verandas with
+// circular columns, balustrades + awnings, pitched metal gable roof, north &
+// south wings, west portico with clay hip roof + cupola and the front lawn.
+// =========================================================================
+const AY = gy(AX, AZ), A_FLH = 3.55, A_TOTH = A_FLH * 3, A_ARY = -Math.PI / 2;
+const A_WINGW = 62.0, A_CORED = 9.6, A_VERD = 3.6;
+const blockA = new THREE.Group();
+blockA.name = 'BlockA';
+blockA.position.set(AX, AY, AZ);
+blockA.rotation.y = A_ARY;
+campus.add(blockA);
+addContactAO(AX, AZ, 78, 26, A_ARY);
+// local <-> world helpers for the rotated A block (local +X = world +Z, local +Z = world -X)
+const aWorld = (lx, lz) => [AX + lx * Math.cos(A_ARY) + lz * Math.sin(A_ARY), AZ - lx * Math.sin(A_ARY) + lz * Math.cos(A_ARY)];
+function addAWallZone(x1, x2, z1, z2, getY, name) {
+  const p1 = aWorld(x1, z1), p2 = aWorld(x2, z2);
+  walkableZones.push({
+    minX: Math.min(p1[0], p2[0]), maxX: Math.max(p1[0], p2[0]),
+    minZ: Math.min(p1[1], p2[1]), maxZ: Math.max(p1[1], p2[1]),
+    getY, name,
+  });
+}
+// World-space AABB from a local A-block box (local X -> world Z, local Z -> world X).
+function addASolid(lx, lz, w, d, y0, y1) {
+  const wc = aWorld(lx, lz);
+  solidBoxes.push({
+    minX: wc[0] - d / 2, maxX: wc[0] + d / 2,
+    minY: AY + y0, maxY: AY + y1,
+    minZ: wc[1] - w / 2, maxZ: wc[1] + w / 2,
+  });
+}
+function createAwning(w, d, dropY, mat = matAwningRoof) {
+  const g = new THREE.Group();
+  const len = Math.sqrt(d * d + dropY * dropY);
+  const ang = Math.atan2(dropY, d);
+  const slab = new THREE.Mesh(new THREE.BoxGeometry(w, 0.08, len), mat);
+  slab.rotation.x = ang;
+  slab.position.set(0, -dropY / 2, d / 2);
+  slab.castShadow = true; slab.receiveShadow = true;
+  g.add(slab); markDestructible(slab, 1);
+  addBox(g, w + 0.04, 0.09, 0.06, 0, -dropY, d, matWhiteTrim);
+  return g;
+}
+function createPavilionWindow(w = 1.85, h = 1.45) {
+  const g = new THREE.Group();
+  addBox(g, w, h, 0.14, 0, 0, 0, matDarkWood);
+  addBox(g, w - 0.16, h - 0.16, 0.06, 0, 0, 0.02, matGlass, false, false);
+  addBox(g, 0.07, h - 0.1, 0.16, -w / 6, 0, 0.01, matDarkWood);
+  addBox(g, 0.07, h - 0.1, 0.16, w / 6, 0, 0.01, matDarkWood);
+  const ch = createAwning(w + 0.4, 0.55, 0.22, matAwningRoof);
+  ch.position.set(0, h / 2 + 0.22, 0.04);
+  g.add(ch);
+  [-w * 0.38, w * 0.38].forEach(bx0 => addBox(g, 0.08, 0.26, 0.36, bx0, h / 2 + 0.02, 0.22, matWhiteTrim));
+  return g;
+}
+function hipRoofGeo(w, d, h) {
+  const a = w / 2, b = d / 2, long = d > w;
+  const r = long ? [0, h, d / 2 - a] : [w / 2 - b, h, 0];
+  const q = [-r[0], h, -r[2]];
+  const c0 = [-a, 0, -b], c1 = [a, 0, -b], c2 = [a, 0, b], c3 = [-a, 0, b];
+  const tris = long
+    ? [c1, c0, q, c2, c1, q, c2, q, r, c3, c2, r, c0, c3, r, c0, r, q]
+    : [c1, c0, q, c1, q, r, c2, c1, r, c3, c2, r, c3, r, q, c0, c3, q];
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(tris.flat(), 3));
+  g.computeVertexNormals();
+  return g;
+}
+
+// Concrete foundation slab under main spine
+addBox(blockA, A_WINGW + 0.6, 0.36, 13.9, 0, 0.18, 0, matConcrete);
+// Split rear core around open CENTRAL STAIRWELL (local X = -3.2..+3.2)
+const aSideW = (A_WINGW - 6.4) / 2;
+addBox(blockA, aSideW, A_TOTH, A_CORED, -(3.2 + aSideW / 2), 0.36 + A_TOTH / 2, -1.85, matWall, true, true);
+addBox(blockA, aSideW, A_TOTH, A_CORED, (3.2 + aSideW / 2), 0.36 + A_TOTH / 2, -1.85, matWall, true, true);
+addBox(blockA, 6.8, A_TOTH, 0.4, 0, 0.36 + A_TOTH / 2, -6.45, matWall, true, true);
+addBox(blockA, 0.28, A_TOTH, A_CORED, -3.2, 0.36 + A_TOTH / 2, -1.85, matWall, true, true);
+addBox(blockA, 0.28, A_TOTH, A_CORED, 3.2, 0.36 + A_TOTH / 2, -1.85, matWall, true, true);
+addASolid(-(3.2 + aSideW / 2), -1.85, aSideW, A_CORED, 0.36, 0.36 + A_TOTH);
+addASolid(3.2 + aSideW / 2, -1.85, aSideW, A_CORED, 0.36, 0.36 + A_TOTH);
+addASolid(0, -6.45, 6.8, 0.4, 0.36, 0.36 + A_TOTH);
+
+// Walkable verandas on Ground, Floor 1 and Floor 2 along the west front (local Z = +2.95..+6.55)
+[0.36, 0.36 + A_FLH, 0.36 + A_FLH * 2].forEach((fy, fi) => {
+  addBox(blockA, A_WINGW + 0.2, 0.24, A_VERD, 0, fy - 0.12, 4.75, matWall, false, true);
+  addAWallZone(-A_WINGW / 2 + 0.4, A_WINGW / 2 - 0.4, 2.95, 6.55, () => AY + fy,
+    fi === 0 ? 'Block A - Ground Veranda' : 'Block A - Floor ' + fi + ' Veranda');
+  if (fi > 0) {
+    // Safety parapet collision along the veranda front edge (leaves the stairwell bay open)
+    registerSolid(AX - 6.35, AY + fy + 0.6, AZ - 17.1, 0.26, 1.2, 27.8);
+    registerSolid(AX - 6.35, AY + fy + 0.6, AZ + 17.1, 0.26, 1.2, 27.8);
+  }
+});
+addBox(blockA, A_WINGW + 0.7, 0.2, A_VERD + 0.2, 0, 0.36 + A_TOTH, 4.75, matWhiteTrim, false, true);
+
+// Veranda circular columns with orange plinth bases along the west front (local Z = +6.35)
+for (let cx = -30; cx <= 30; cx += 6) {
+  addCol(blockA, 0.2, 0.22, A_TOTH, cx, 0.36 + A_TOTH / 2, 6.35, matCol);
+  addBox(blockA, 0.54, 0.22, 0.54, cx, 0.45, 6.35, matOrangePlinth, false, true);
+}
+
+// Framed glass windows on Ground, Floor 1 and Floor 2 along the rear core front wall (local Z = +2.98)
+[-27, -21, -15, -9, 9, 15, 21, 27].forEach(wx => {
+  addBox(blockA, 2.4, 1.5, 0.1, wx - 1.3, 0.36 + 1.8, 2.98, matGlass, false, false);
+  addBox(blockA, 2.4, 1.5, 0.1, wx + 1.3, 0.36 + 1.8, 2.98, matGlass, false, false);
+  addBox(blockA, 2.2, 1.4, 0.1, wx - 1.3, 0.36 + A_FLH + 1.9, 2.98, matGlass, false, false);
+  addBox(blockA, 2.2, 1.4, 0.1, wx + 1.3, 0.36 + A_FLH + 1.9, 2.98, matGlass, false, false);
+  addBox(blockA, 2.2, 1.2, 0.1, wx - 1.3, 0.36 + A_FLH * 2 + 2.1, 2.98, matGlass, false, false);
+  addBox(blockA, 2.2, 1.2, 0.1, wx + 1.3, 0.36 + A_FLH * 2 + 2.1, 2.98, matGlass, false, false);
+});
+
+// Floor 1 balustrade railings + Floor 2 solid parapet + Ground sloped awnings
+[-27, -21, -15, -9, 9, 15, 21, 27].forEach(bx0 => {
+  const r1 = 0.36 + A_FLH;
+  addBox(blockA, 5.6, 0.38, 0.18, bx0, r1 + 0.19, 6.35, matWall, false, true);
+  addBox(blockA, 5.6, 0.18, 0.22, bx0, r1 + 0.98, 6.35, matWall, false, true);
+  for (let s = -2.4; s <= 2.4; s += 0.4) addBox(blockA, 0.16, 0.56, 0.14, bx0 + s, r1 + 0.62, 6.35, matWall, false, true);
+  const r2 = 0.36 + A_FLH * 2;
+  addBox(blockA, 5.6, 0.95, 0.18, bx0, r2 + 0.48, 6.35, matWall, false, true);
+  const aw = createAwning(5.5, 0.85, 0.32);
+  aw.position.set(bx0, 0.36 + 2.85, 6.4);
+  blockA.add(aw);
+});
+
+// Pitched metal gable roof with white ridge cap running North-South
+{
+  const agShape = new THREE.Shape();
+  agShape.moveTo(-7.2, 0); agShape.lineTo(7.2, 0); agShape.lineTo(0, 2.4); agShape.closePath();
+  const agGeo = new THREE.ExtrudeGeometry(agShape, { depth: A_WINGW + 1.2, bevelEnabled: false });
+  const aRoof = new THREE.Mesh(agGeo, matMetalRoof);
+  aRoof.position.set(AX, AY + 0.36 + A_TOTH + 0.12, AZ - (A_WINGW + 1.2) / 2);
+  aRoof.castShadow = true; aRoof.receiveShadow = true; campus.add(aRoof); markDestructible(aRoof, 2);
+  addBox(campus, 0.24, 0.2, A_WINGW + 1.3, AX, AY + 0.36 + A_TOTH + 2.56, AZ, matWhiteTrim, false, true);
+}
+
+// Central walkable staircase inside the open stairwell (Ground -> Floor 1 -> Floor 2)
+function buildStairFlight(xCenter, zStart, zEnd, yStart, yEnd, steps = 10) {
+  const dz = (zEnd - zStart) / steps, dy = (yEnd - yStart) / steps;
+  for (let i = 0; i < steps; i++) {
+    const sy = yStart + dy * (i + 0.5), sz = zStart + dz * (i + 0.5);
+    addBox(blockA, 2.3, dy + 0.06, Math.abs(dz) + 0.04, xCenter, sy - 0.03, sz, matConcrete);
+  }
+  addBox(blockA, 0.08, 0.9, Math.abs(zEnd - zStart), xCenter - 1.1, (yStart + yEnd) / 2 + 0.45, (zStart + zEnd) / 2, matDarkWood);
+  addBox(blockA, 0.08, 0.9, Math.abs(zEnd - zStart), xCenter + 1.1, (yStart + yEnd) / 2 + 0.45, (zStart + zEnd) / 2, matDarkWood);
+  const minZ = Math.min(zStart, zEnd), maxZ = Math.max(zStart, zEnd);
+  const pMin = aWorld(xCenter - 1.2, minZ), pMax = aWorld(xCenter + 1.2, maxZ);
+  const sA = Math.sin(A_ARY), cA = Math.cos(A_ARY);
+  walkableZones.push({
+    minX: Math.min(pMin[0], pMax[0]), maxX: Math.max(pMin[0], pMax[0]),
+    minZ: Math.min(pMin[1], pMax[1]), maxZ: Math.max(pMin[1], pMax[1]),
+    getY: (wx, wz) => {
+      const lx = wx - AX, lz = wz - AZ;
+      const locZ = lx * sA + lz * cA;
+      const t = (locZ - zStart) / (zEnd - zStart);
+      return AY + yStart + Math.max(0, Math.min(1, t)) * (yEnd - yStart);
+    },
+    name: 'Block A - Central Staircase',
+  });
+}
+buildStairFlight(-1.35, 2.8, -4.0, 0.36, 2.14, 10);
+addBox(blockA, 5.8, 0.22, 2.2, 0, 2.03, -5.1, matConcrete);
+addAWallZone(-2.9, 2.9, -6.2, -4.0, () => AY + 2.14, 'Block A - Stair Landing 1');
+buildStairFlight(1.35, -4.0, 2.8, 2.14, 3.91, 10);
+buildStairFlight(-1.35, 2.8, -4.0, 3.91, 5.68, 10);
+addBox(blockA, 5.8, 0.22, 2.2, 0, 5.57, -5.1, matConcrete);
+addAWallZone(-2.9, 2.9, -6.2, -4.0, () => AY + 5.68, 'Block A - Stair Landing 2');
+buildStairFlight(1.35, -4.0, 2.8, 5.68, 7.46, 10);
+
+// North & South west-projecting wings matching the GeoJSON footprints
+[[-11.3, -24.8, 9.6, 13.2], [-11.75, 24.75, 9.5, 11.7]].forEach(([wx, wz, ww, wd]) => {
+  const g = new THREE.Group(); g.position.set(wx, AY, wz); campus.add(g);
+  addBox(g, ww + 0.6, 0.36, wd + 0.6, 0, 0.18, 0, matConcrete);
+  addBox(g, ww, A_TOTH, wd, 0, 0.36 + A_TOTH / 2, 0, matWall, true, true);
+  addBox(g, ww + 0.5, 0.28, wd + 0.5, 0, 0.36 + A_FLH, 0, matWhiteTrim, false, true);
+  addBox(g, ww + 0.5, 0.28, wd + 0.5, 0, 0.36 + A_FLH * 2, 0, matWhiteTrim, false, true);
+  addBox(g, ww + 0.7, 0.24, wd + 0.7, 0, 0.36 + A_TOTH, 0, matWhiteTrim, false, true);
+  // window bays on the visible outer faces (west / north / south)
+  for (let f = 0; f < 3; f++) {
+    const wy = 0.36 + f * A_FLH + 1.85;
+    for (let k = -1; k <= 1; k++) {
+      addBox(g, 0.1, 1.3, 1.25, -ww / 2 - 0.03, wy, k * (wd / 3.4), matGlass, false, false);
     }
-
-    function createAwning(w, d, dropY, mat = matAwningRoof) {
-      const g = new THREE.Group();
-      const len = Math.sqrt(d * d + dropY * dropY);
-      const ang = Math.atan2(dropY, d);
-      const slab = new THREE.Mesh(new THREE.BoxGeometry(w, 0.08, len), mat);
-      slab.rotation.x = ang;
-      slab.position.set(0, -dropY / 2, d / 2);
-      slab.castShadow = true; slab.receiveShadow = true;
-      g.add(slab); markDestructible(slab, 1);
-      addBox(g, w + 0.04, 0.09, 0.06, 0, -dropY, d, matWhiteTrim);
-      return g;
+    for (let k = -1; k <= 1; k++) {
+      addBox(g, 1.15, 1.3, 0.1, k * (ww / 3.6), wy, -wd / 2 - 0.03, matGlass, false, false);
+      addBox(g, 1.15, 1.3, 0.1, k * (ww / 3.6), wy, wd / 2 + 0.03, matGlass, false, false);
     }
+  }
+  const hr = new THREE.Mesh(hipRoofGeo(ww + 1.4, wd + 1.4, 2.1), matMetalRoof);
+  hr.position.set(0, 0.36 + A_TOTH + 0.12, 0); hr.castShadow = true; hr.receiveShadow = true; g.add(hr);
+  const aw = createAwning(wd - 1.2, 0.85, 0.32);
+  aw.rotation.y = -Math.PI / 2;
+  aw.position.set(-ww / 2, 3.25, 0);
+  g.add(aw);
+  registerSolid(wx, AY + 0.36 + A_TOTH / 2, wz, ww, A_TOTH, wd);
+});
 
-    function createPavilionWindow(w = 1.85, h = 1.45) {
-      const g = new THREE.Group();
-      addBox(g, w, h, 0.14, 0, 0, 0, matDarkWood);
-      addBox(g, w - 0.16, h - 0.16, 0.06, 0, 0, 0.02, matGlass, false, false);
-      addBox(g, 0.07, h - 0.1, 0.16, -w / 6, 0, 0.01, matDarkWood);
-      addBox(g, 0.07, h - 0.1, 0.16, w / 6, 0, 0.01, matDarkWood);
-      const ch = createAwning(w + 0.4, 0.55, 0.22, matAwningRoof);
-      ch.position.set(0, h / 2 + 0.22, 0.04);
-      g.add(ch);
-      [-w * 0.38, w * 0.38].forEach(bx => addBox(g, 0.08, 0.26, 0.36, bx, h / 2 + 0.02, 0.22, matWall));
-      return g;
-    }
-
-    // =========================================================================
-    // 6. CAMPUS GROUND, ALIGNED ROADS & COMPOUND WALL
-    // =========================================================================
-    export const campus = new THREE.Group();
-    scene.add(campus);
-
-    const grassTerrain = new THREE.Mesh(
-      new THREE.PlaneGeometry(260, 240),
-      new THREE.MeshStandardMaterial({ color: 0x4b5638, map: grassTex.map, bumpMap: grassTex.bumpMap, bumpScale: 0.08, roughness: 0.95, metalness: 0.0 })
-    );
-    grassTerrain.rotation.x = -Math.PI / 2;
-    grassTerrain.receiveShadow = true;
-    campus.add(grassTerrain);
-
-    // Perimeter Compound Wall (X: -84..+84, Z: -60..+68) with centered South Gate at X = -5
-    const matCompoundWall = new THREE.MeshStandardMaterial({ map: wallConcMap, bumpMap: wallConcBump, bumpScale: 0.06, color: 0xf0e2d0, roughness: 0.9, metalness: 0.02 });
-    addBox(campus, 168, 2.2, 0.45, 0, 1.1, -60, matCompoundWall);
-    addBox(campus, 0.45, 2.2, 128, 84, 1.1, 4, matCompoundWall);
-    addBox(campus, 0.45, 2.2, 128, -84, 1.1, 4, matCompoundWall);
-    addBox(campus, 74, 2.2, 0.45, -47, 1.1, 68, matCompoundWall);
-    addBox(campus, 84, 2.2, 0.45, 42, 1.1, 68, matCompoundWall);
-    [-10, 0].forEach(gx => {
-      addBox(campus, 1.1, 3.4, 1.1, gx, 1.7, 68, matWall);
-      addBox(campus, 1.35, 0.3, 1.35, gx, 3.5, 68, matOrangePlinth);
+// Center Wing: projecting 2-storey portico facing West with clay roof, awnings & cupola
+const PX = -11.8, PZ = 0.4, PRY = -Math.PI / 2;
+{
+  const portico = new THREE.Group(); portico.name = 'BlockAPortico';
+  portico.position.set(PX, AY, PZ); portico.rotation.y = PRY; campus.add(portico);
+  addBox(portico, 12.8, 0.45, 10.0, 0, 0.225, 0, matConcrete);
+  walkableZones.push({ minX: PX - 5.0, maxX: PX + 5.0, minZ: PZ - 6.4, maxZ: PZ + 6.4, getY: () => AY + 0.45, name: 'Block A - Main Portico' });
+  addBox(portico, 12.4, 0.32, 9.6, 0, 3.85, 0, matPavWall);
+  [-5.6, -1.86, 1.86, 5.6].forEach(cx => {
+    addBox(portico, 0.72, 0.48, 0.72, cx, 0.68, 4.3, matOrangePlinth, false, true);
+    addCol(portico, 0.22, 0.24, 3.05, cx, 2.38, 4.3, matCol);
+  });
+  [-5.6, 5.6].forEach(cx => {
+    addBox(portico, 0.72, 0.48, 0.72, cx, 0.68, 0.2, matOrangePlinth, false, true);
+    addCol(portico, 0.22, 0.24, 3.05, cx, 2.38, 0.2, matCol);
+  });
+  // Front awnings above the ground-floor entrances
+  [-3.73, 0, 3.73].forEach(ax => {
+    const aw = createAwning(3.3, 0.85, 0.34); aw.position.set(ax, 3.22, 4.35); portico.add(aw);
+  });
+  // Side awnings on the portico (world coords, as in cek)
+  [-6.05, 6.05].forEach((sz, i) => {
+    const aw = createAwning(3.6, 0.8, 0.32);
+    aw.position.set(PX - 2.1, AY + 3.22, PZ + sz);
+    aw.rotation.y = i ? 0 : Math.PI;
+    campus.add(aw);
+  });
+  // Upper pavilion volume & framed windows with corbels and awnings
+  addBox(portico, 12.0, 3.65, 9.2, 0, 5.82, -0.1, matPavWall, true, true);
+  [-3.7, 0, 3.7].forEach(wx => {
+    const w = createPavilionWindow(1.95, 1.5); w.position.set(wx, 5.85, 4.58); portico.add(w);
+  });
+  [-5.95, 5.95].forEach(sx => {
+    [-1.8, 2.0].forEach(wz => {
+      const w = createPavilionWindow(1.8, 1.35);
+      w.rotation.y = sx > 0 ? Math.PI / 2 : -Math.PI / 2;
+      w.position.set(sx, 5.85, wz); portico.add(w);
     });
+  });
+  // Clay-tiled pyramidal hip roof + white fascia
+  const pRoofGeo = new THREE.CylinderGeometry(2.3, 9.2, 2.95, 4, 1).rotateY(Math.PI / 4).scale(1.06, 1, 0.84);
+  const pRoof = new THREE.Mesh(pRoofGeo, matClayRoof);
+  pRoof.position.set(0, 7.65 + 1.475, 0); pRoof.castShadow = true; pRoof.receiveShadow = true; portico.add(pRoof); markDestructible(pRoof, 2);
+  addBox(portico, 13.8, 0.16, 11.2, 0, 7.62, 0, matWhiteTrim, false, true);
+  // Crowning louvered cupola
+  addBox(portico, 3.2, 1.2, 2.7, 0, 11.15, 0, matRecessed, false, true);
+  addBox(portico, 3.5, 0.18, 3.0, 0, 10.63, 0, matPavWall, false, true);
+  addBox(portico, 3.6, 0.18, 3.1, 0, 11.75, 0, matPavWall, false, true);
+  for (let lx = -1.4; lx <= 1.4; lx += 0.22) {
+    addBox(portico, 0.08, 0.96, 0.1, lx, 11.19, 1.38, matPavWall, false, false);
+    addBox(portico, 0.08, 0.96, 0.1, lx, 11.19, -1.38, matPavWall, false, false);
+  }
+  for (let lz = -1.15; lz <= 1.15; lz += 0.22) {
+    addBox(portico, 0.1, 0.96, 0.08, 1.62, 11.19, lz, matPavWall, false, false);
+    addBox(portico, 0.1, 0.96, 0.08, -1.62, 11.19, lz, matPavWall, false, false);
+  }
+  const cupGeo = new THREE.ConeGeometry(2.85, 1.15, 4).rotateY(Math.PI / 4).scale(1.05, 1, 0.88);
+  const cupM = new THREE.Mesh(cupGeo, matCupolaRoof);
+  cupM.position.set(0, 12.37, 0); cupM.castShadow = true; portico.add(cupM); markDestructible(cupM, 1);
+  // Signboards on the west face of the upper pavilion (below the windows)
+  const signM = new THREE.Mesh(new THREE.BoxGeometry(3.4, 0.88, 0.08),
+    new THREE.MeshStandardMaterial({ map: createSignboardTex(['COLLEGE OF ENGINEERING', 'KARUNAGAPPALLY', 'ADMINISTRATIVE (A) BLOCK'], [54, 42, 34]), roughness: 0.45 }));
+  signM.position.set(-1.85, 4.6, 4.56); portico.add(signM); markDestructible(signM, 1);
+  const signD = new THREE.Mesh(new THREE.BoxGeometry(3.15, 0.68, 0.08),
+    new THREE.MeshStandardMaterial({ map: createSignboardTex(['BLOCK - A', 'DEPARTMENT OF COMPUTER SCIENCE'], [40, 38]), roughness: 0.45 }));
+  signD.position.set(2.3, 4.56, 4.56); portico.add(signD); markDestructible(signD, 1);
+  // Solid upper pavilion (ground floor stays open so the player can walk under the portico)
+  registerSolid(PX + 0.1, AY + 5.82, PZ, 9.2, 3.65, 12.0);
+}
+// Semi-circular front lawn & flagpole west of the portico
+{
+  const lawnGeo = new THREE.CylinderGeometry(5.2, 5.4, 0.14, 24, 1, false, -Math.PI / 2, Math.PI).rotateY(-Math.PI / 2).scale(0.45, 1, 1.08);
+  const lawn = new THREE.Mesh(lawnGeo, matTurf);
+  lawn.position.set(PX - 5.4, AY + 0.07, PZ); lawn.receiveShadow = true; campus.add(lawn);
+  addBox(campus, 0.65, 0.25, 0.65, PX - 6.6, AY + 0.14, PZ, matWhiteTrim, true, true);
+  addCol(campus, 0.04, 0.06, 7.6, PX - 6.6, AY + 4.0, PZ, matPole);
+  // Keep grass blades off the portico slab and the ornamental lawn
+  grassClear.push({ minX: PX - 5.2, maxX: PX + 5.2, minZ: PZ - 6.6, maxZ: PZ + 6.6 });
+  grassClear.push({ x: PX - 5.4, z: PZ, rx: 3.4, rz: 6.4 });
+  grassClear.push({ x: PX - 6.6, z: PZ, rx: 0.9, rz: 0.9 });
+}
 
-    function addRoadSegment(x1, z1, x2, z2, width = 7.0) {
-      const dx = x2 - x1, dz = z2 - z1;
-      const len = Math.sqrt(dx * dx + dz * dz);
-      const ang = Math.atan2(dx, dz);
-      const g = new THREE.Group();
-      g.position.set((x1 + x2) / 2, 0.03, (z1 + z2) / 2);
-      g.rotation.y = ang;
-      const roadMesh = addBox(g, width, 0.06, len, 0, 0, 0, matAsphalt, false, true);
-      scaleBoxUV(roadMesh, width / 4.2, len / 4.2);
-      const curbL = addBox(g, 0.25, 0.12, len, -width / 2 - 0.12, 0.03, 0, matConcrete, false, true);
-      scaleBoxUV(curbL, 0.55, len / 2.4);
-      const curbR = addBox(g, 0.25, 0.12, len, width / 2 + 0.12, 0.03, 0, matConcrete, false, true);
-      scaleBoxUV(curbR, 0.55, len / 2.4);
-      for (let d = -len / 2 + 1.5; d < len / 2 - 1; d += 3.5) {
-        addBox(g, 0.18, 0.07, 1.6, 0, 0.01, d, matWhiteTrim, false, false);
-      }
-      campus.add(g);
+// =========================================================================
+// B BLOCK (U-shape) & C BLOCK
+// =========================================================================
+addBuilding(-37.95, 121.9, 49.3, 11.4, 2, 'flat');
+addBuilding(-57.65, 111.5, 9.9, 10.0, 2, 'flat', { north: false });
+addBuilding(-18.5, 110.5, 10.4, 11.0, 2, 'flat', { north: false });
+addSign(campus, ['B BLOCK', 'SCIENCE & HUMANITIES'], [44, 26], 4.8, 1.0, -37.95, gy(-37.95, 115.8) + 5.2, 115.8, Math.PI, '#1d4ed8');
+addBuilding(8.3, 110.7, 40.0, 11.2, 2, 'flat');
+addSign(campus, ['C BLOCK', 'ENGINEERING'], [44, 28], 4.4, 1.0, 8.3, gy(8.3, 104.9) + 5.2, 104.9, 0, '#166534');
+
+// =========================================================================
+// D BLOCK (E-shape) at the end of the west campus branch road
+// =========================================================================
+addBuilding(-233.75, -51.3, 69.5, 10.8, 2, 'flat');
+addBuilding(-263.4, -41.5, 10.2, 8.0, 2, 'flat', { south: false });
+addBuilding(-233.75, -42.1, 10.3, 8.0, 2, 'flat', { south: false });
+addBuilding(-203.95, -42.55, 9.9, 7.9, 2, 'flat', { south: false });
+addSign(campus, ['D BLOCK', 'APPLIED SCIENCES'], [44, 26], 4.8, 1.0, -233.75, gy(-233.75, -45.4) + 5.6, -45.4, 0, '#7c2d12');
+
+// =========================================================================
+// CANTEEN (open pavilion) & GUARD HOUSE
+// =========================================================================
+{
+  const CX = 11.55, CZ = -36.75, CY = gy(CX, CZ);
+  addContactAO(CX, CZ, 15.5, 13.5);
+  addBox(campus, 10.0, 0.35, 8.3, CX, CY + 0.175, CZ, matConcrete, false, true);
+  for (const [dx, dz] of [[-4.2, -3.3], [0, -3.3], [4.2, -3.3], [-4.2, 0], [4.2, 0], [-4.2, 3.3], [0, 3.3], [4.2, 3.3]]) {
+    addCol(campus, 0.18, 0.2, 3.2, CX + dx, CY + 1.9, CZ + dz, matWhiteTrim, true);
+  }
+  const roof = new THREE.Mesh(new THREE.CylinderGeometry(0.7071, 0.7071, 1, 4).rotateY(Math.PI / 4).scale(11.4, 2.3, 9.8), matClayRoof);
+  roof.position.set(CX, CY + 4.35, CZ); roof.castShadow = true; campus.add(roof);
+  for (const [tx, tz] of [[-2.2, -1.4], [2.2, -1.4], [-2.2, 1.4], [2.2, 1.4]]) {
+    addBox(campus, 1.7, 0.82, 0.95, CX + tx, CY + 0.78, CZ + tz, matDarkWood, true, true, true);
+  }
+  addBox(campus, 4.8, 1.1, 0.8, CX, CY + 0.9, CZ + 3.0, matConcrete, true, true, true);
+  addSign(campus, ['CANTEEN'], [56], 3.0, 0.75, CX, CY + 3.45, CZ - 4.15, Math.PI, '#b45309');
+}
+{
+  const GX = -269.6, GZ = 8.8, GY = gy(GX, GZ);
+  addContactAO(GX, GZ, 8.6, 7.4);
+  addBox(campus, 5.3, 0.28, 4.2, GX, GY + 0.14, GZ, matConcrete, false, true);
+  addBox(campus, 4.9, 3.2, 3.8, GX, GY + 1.88, GZ, matWall, true, true, true);
+  addBox(campus, 0.12, 1.9, 1.1, GX - 2.46, GY + 1.23, GZ, matDarkWood, false, false, false);
+  const gh = new THREE.Mesh(new THREE.CylinderGeometry(0.7071, 0.7071, 1, 4).rotateY(Math.PI / 4).scale(6.2, 2.1, 5.1), matClayRoof);
+  gh.position.set(GX, GY + 4.5, GZ); gh.castShadow = true; campus.add(gh);
+  addCol(campus, 0.05, 0.2, 0.9, GX, GY + 5.65, GZ, matOrangePlinth);
+}
+
+// =========================================================================
+// CHEMISTRY LAB beside the D-block branch road
+// =========================================================================
+{
+  const lx = CHEM_LAB.x, lz = CHEM_LAB.z, lw = CHEM_LAB.width, ld = CHEM_LAB.depth;
+  addContactAO(lx + 2.5, lz, 17.6, 14.6);
+  const y0 = gy(lx, lz);
+  const g = new THREE.Group(); g.name = 'ChemistryLab'; campus.add(g);
+  // paved compound
+  addBox(g, lw + 8, 0.12, ld + 6, lx, y0 + 0.06, lz, matConcrete, false, true);
+  addClearBox(lx, lz, lw + 8, ld + 6, 0.25);
+  // main hall (east side of plot), porch facing the road (west)
+  const bw = 13.0, bd = 10.5, bx = lx + 2.5, bz = lz;
+  addBox(g, bw + 0.7, 0.35, bd + 0.7, bx, y0 + 0.2, bz, matConcrete, false, true);
+  addBox(g, bw, 4.2, bd, bx, y0 + 0.35 + 2.1, bz, matPavWall, true, true, true);
+  addBox(g, bw + 0.3, 0.2, bd + 0.3, bx, y0 + 4.6, bz, matWhiteTrim, false, true);
+  // parapet
+  for (const [sx, sz, pw, pd] of [[0, -bd / 2, bw, 0.22], [0, bd / 2, bw, 0.22], [-bw / 2, 0, 0.22, bd], [bw / 2, 0, 0.22, bd]]) {
+    addBox(g, pw, 0.65, pd, bx + sx, y0 + 5.0, bz + sz, matPavWall, false, true);
+  }
+  // teal accent stripe
+  addBox(g, bw + 0.04, 0.4, bd + 0.04, bx, y0 + 3.2, bz, new THREE.MeshStandardMaterial({ color: 0x0e7490, roughness: 0.6 }), false, false);
+  // windows west face (toward road) & south face
+  for (const dz of [-3.3, -0.9, 1.5, 3.7]) addBox(g, 0.14, 1.7, 1.7, bx - bw / 2 - 0.06, y0 + 2.25, bz + dz, matGlass, false, false);
+  for (const dx of [-3.6, 0, 3.6]) addBox(g, 1.9, 1.6, 0.14, bx + dx, y0 + 2.25, bz + bd / 2 + 0.06, matGlass, false, false);
+  // porch canopy on west with columns
+  addBox(g, 4.4, 0.2, 8.2, bx - bw / 2 - 2.0, y0 + 3.9, bz, matWhiteTrim, true, true);
+  for (const dz of [-3.6, 0, 3.6]) addCol(g, 0.16, 0.18, 3.6, bx - bw / 2 - 3.9, y0 + 2.05, bz + dz, matWhiteTrim, true);
+  // fume hood stacks on roof
+  for (const dx of [-3.5, 3.0]) {
+    addBox(g, 1.4, 1.6, 1.4, bx + dx, y0 + 5.9, bz - 2.2, matMetalRoof, true, true);
+    addCol(g, 0.35, 0.35, 1.4, bx + dx, y0 + 7.4, bz - 2.2, matPole);
+  }
+  // sign facing the road (west)
+  addSign(g, ['CHEMISTRY LAB', 'CENTRAL INSTRUMENTATION'], [42, 28], 5.2, 1.25, bx - bw / 2 - 0.5, y0 + 3.95, bz, -Math.PI / 2, '#0f766e');
+  // outdoor benches & gas cylinder rack
+  for (const dz of [-3.2, 1.2]) {
+    addBox(g, 2.6, 0.12, 0.7, lx - 4.5, y0 + 0.55, lz + dz, matDarkWood, true, true);
+    addBox(g, 0.2, 0.55, 0.6, lx - 5.6, y0 + 0.28, lz + dz, matConcrete, false, true);
+    addBox(g, 0.2, 0.55, 0.6, lx - 3.4, y0 + 0.28, lz + dz, matConcrete, false, true);
+  }
+  for (let i = 0; i < 3; i++) addCol(g, 0.24, 0.24, 1.4, lx + 8.6, y0 + 0.7, lz - 3.2 + i * 0.9, new THREE.MeshStandardMaterial({ color: 0xb91c1c, roughness: 0.55, metalness: 0.3 }), true);
+  walkableZones.push({ minX: bx - bw / 2 - 4.2, maxX: bx - bw / 2 + 0.5, minZ: bz - 4.4, maxZ: bz + 4.4, getY: () => y0 + 0.12, name: 'Chemistry Lab Porch' });
+}
+
+// =========================================================================
+// SPORTS GROUNDS & bamboo grove
+// =========================================================================
+function addGoalPost(gx, gz, ry) {
+  const y = gy(gx, gz);
+  for (const s of [-2.2, 2.2]) addCol(campus, 0.06, 0.06, 2.2, gx + Math.cos(ry) * s, y + 1.1, gz - Math.sin(ry) * s, matPole);
+  const bar = addBox(campus, 4.5, 0.1, 0.1, gx, y + 2.2, gz, matPole, true, false);
+  bar.rotation.y = ry;
+}
+addGoalPost(-66, -142, 0); addGoalPost(-66, -50, 0);
+addGoalPost(-59, 48, 0); addGoalPost(-59, 106, 0);
+{
+  const ring = new THREE.Mesh(new THREE.RingGeometry(2.5, 2.7, 28).rotateX(-Math.PI / 2), matWhiteTrim);
+  ring.position.set(-59, gy(-59, 77) + 0.08, 77); campus.add(ring);
+  const cyC = gy(4, 82);
+  addCol(campus, 0.05, 0.05, 2.5, 4, cyC + 1.25, 77.2, matPole);
+  addCol(campus, 0.05, 0.05, 2.5, 4, cyC + 1.25, 86.8, matPole);
+  addBox(campus, 0.05, 0.95, 9.6, 4, cyC + 1.95, 82, matWhiteTrim, false, false);
+  // court surface
+  const court = new THREE.Mesh(new THREE.PlaneGeometry(12, 16), matCourt);
+  court.rotation.x = -Math.PI / 2; court.position.set(4, cyC + 0.05, 82); court.receiveShadow = true; campus.add(court);
+}
+// bamboo grove near canteen
+{
+  const bambooMat = new THREE.MeshStandardMaterial({ color: 0x4c8a3c, roughness: 0.8 });
+  const leafInst = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(0.55, 0), new THREE.MeshStandardMaterial({ color: 0x2f6e2a, roughness: 0.85 }), 72);
+  const dummy = new THREE.Object3D();
+  let bi = 0;
+  for (let i = 0; i < 24; i++) {
+    const bx0 = 20 + rnd(i, 7) * 8, bz0 = -42 + rnd(i, 13) * 10, bh = 7 + rnd(i, 19) * 6, by0 = gy(bx0, bz0);
+    const stalk = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.085, bh, 6), bambooMat);
+    stalk.position.set(bx0, by0 + bh / 2, bz0); stalk.castShadow = true; campus.add(stalk);
+    for (let k = 0; k < 3; k++, bi++) {
+      dummy.position.set(bx0 + (rnd(i + k, 29) - 0.5) * 1.2, by0 + bh * (0.68 + k * 0.12), bz0 + (rnd(i + k, 31) - 0.5) * 1.2);
+      const s = 0.8 + rnd(i, k + 40) * 0.6; dummy.scale.setScalar(s); dummy.updateMatrix(); leafInst.setMatrixAt(bi, dummy.matrix);
     }
+  }
+  leafInst.count = bi; leafInst.instanceMatrix.needsUpdate = true; leafInst.castShadow = true; campus.add(leafInst);
+}
 
-    // Main Entrance Road: STRAIGHT North-South centered directly on Block A (X = -5)!
-    addRoadSegment(-5, 68, -5, -18, 7.6);
-    // Branch West to D Block & Canteen
-    addRoadSegment(-5, -18, -36, -34, 5.4);
-    addRoadSegment(-5, 18, -36, 20, 5.4);
-    // Branch East to Football Ground, C Block & B Block
-    addRoadSegment(-5, -18, 46, -18, 6.2);
+// =========================================================================
+// Street lamps along compound road
+// =========================================================================
+{
+  // Cek lamp positions: north of the main road (clear of the new footpath)
+  // and along the south branch / D-block road.
+  const lampPos = [[-215, -5.4, 0, 1], [-175, -5.4, 0, 1], [-130, -5.4, 0, 1], [-85, -5.4, 0, 1], [-42, -5.4, 0, 1],
+    [-31.5, 25, 1, 0], [-31.5, 55, 1, 0], [-31.5, 85, 1, 0],
+    [-240, -20, 1, 0], [-233, -40, 1, 0], [-216, -25, 1, 0]];
+  const lampMat = new THREE.MeshStandardMaterial({ color: 0x2f3438, roughness: 0.6, metalness: 0.5 });
+  const bulbMat = new THREE.MeshStandardMaterial({ color: 0xfff2cc, emissive: 0xffd28a, emissiveIntensity: 0.4, roughness: 0.3 });
+  for (const [lx, lz, ax, az] of lampPos) {
+    const y = gy(lx, lz);
+    addCol(campus, 0.07, 0.11, 5.6, lx, y + 2.8, lz, lampMat);
+    addBox(campus, ax ? 1.0 : 0.1, 0.08, az ? 1.0 : 0.1, lx + ax * 0.45, y + 5.5, lz + az * 0.45, lampMat, false, false);
+    const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.16, 8, 6), bulbMat);
+    bulb.position.set(lx + ax * 0.9, y + 5.42, lz + az * 0.9); campus.add(bulb);
+    const pl = new THREE.PointLight(0xffdfb0, 0, 20, 1.8);
+    pl.position.set(lx + ax * 0.9, y + 5.1, lz + az * 0.9); scene.add(pl); streetLampLights.push(pl);
+  }
+}
 
-    // Paver Courtyard in front of Block A
-    const plazaA = new THREE.Mesh(new THREE.CircleGeometry(14, 32), matPaver);
-    plazaA.rotation.x = -Math.PI / 2;
-    plazaA.position.set(-5, 0.04, -20);
-    plazaA.receiveShadow = true;
-    campus.add(plazaA);
+// =========================================================================
+// Water meshes used by vivarium (positioned when vivarium relocates)
+// =========================================================================
+{
+  const ring = (mesh, x, z, rx, rz) => {
+    mesh.geometry = new THREE.CircleGeometry(1, 40).rotateX(-Math.PI / 2);
+    // Style the stub now: on a bad HMR order (world rebuilt after vivarium
+    // grabbed the stub) the fresh stub stays in the campus as a plain pond
+    // basin instead of rendering as a giant white disc.
+    mesh.material = matWater;
+    mesh.position.set(x, gy(x, z) + 0.08, z);
+    mesh.scale.set(rx, 1, rz);
+    mesh.receiveShadow = true;
+    campus.add(mesh);
+  };
+  ring(swampWater, 52, 24, 23.8, 14.45); // vivarium pond basin (reparented by vivarium)
+}
+// Built-in materials used in the campus (pond, signboards, accent stripes) get the cek-rate haze.
+injectDistanceFog(campus);
 
-    export const streetLampLights = [];
-    [[-9.5, 48], [-9.5, 24], [-9.5, 0], [14, -21.5], [34, -21.5]].forEach(([lx, lz]) => {
-      addCol(campus, 0.06, 0.09, 5.2, lx, 2.6, lz, matPole);
-      addBox(campus, 0.7, 0.12, 0.24, lx + 0.3, 5.2, lz, matPole);
-      const sl = new THREE.PointLight(0xffdfb0, 0, 18, 1.8);
-      sl.position.set(lx + 0.4, 4.9, lz);
-      scene.add(sl);
-      streetLampLights.push(sl);
-    });
+// Tear down this module's instance (scene graph, lamp lights, shared AO material, tracked listeners).
+function _disposeCampusWorld() {
+  try { _hmrOffAll(); } catch (err) {}
+  try { scene.remove(campus); } catch (err) {}
+  for (const pl of streetLampLights.splice(0)) { try { scene.remove(pl); } catch (err) {} }
+  try { disposeObject3D(campus); } catch (err) {}
+  // pondWater / swampWater live inside campus/vivarium — disposing campus covers them.
+  // Shared empty stub meshes are exported by this module and re-created on re-evaluation.
+  solidBoxes.length = 0; walkableZones.length = 0; destructibles.length = 0;
+  treeKeepouts.length = 0; grassClear.length = 0;
+  try { campusContactAoMat.dispose(); } catch (err) {}
+}
 
-    // =========================================================================
-    // 7. MAIN AVENUE (BLOCK A - CS) WITH WALKABLE CENTRAL STAIRCASE & FLOORS
-    // =========================================================================
-    const blockA = new THREE.Group();
-    export const AX = -5, AZ = -32;
-    blockA.position.set(AX, 0, AZ);
-    campus.add(blockA);
-
-    const wingW = 36, wingD = 9, floorH = 3.55, totalH = floorH * 3;
-    addBox(blockA, wingW + 0.6, 0.36, wingD + 0.5, 0, 0.18, -5.5, matConcrete);
-    // Foundation slab: block grass from rendering through Block A's floor.
-    registerSolid(AX, 0.18, AZ - 5.5, wingW + 0.6, 0.36, wingD + 0.5);
-
-    // Rear core split around Central Stairwell (X = -3.2..+3.2)
-    addBox(blockA, 14.8, totalH, 6.8, -10.6, 0.36 + totalH / 2, -6.6, matWall);
-    addBox(blockA, 14.8, totalH, 6.8, 10.6, 0.36 + totalH / 2, -6.6, matWall);
-    addBox(blockA, 6.8, totalH, 0.4, 0, 0.36 + totalH / 2, -9.8, matWall);
-    addBox(blockA, 0.28, totalH, 6.8, -3.2, 0.36 + totalH / 2, -6.6, matWall);
-    addBox(blockA, 0.28, totalH, 6.8, 3.2, 0.36 + totalH / 2, -6.6, matWall);
-
-    // Clean AABB collisions for Block A rear cores & stairwell back wall
-    registerSolid(AX - 10.6, 5.5, AZ - 6.6, 14.8, 11, 6.8);
-    registerSolid(AX + 10.6, 5.5, AZ - 6.6, 14.8, 11, 6.8);
-    registerSolid(AX, 5.5, AZ - 9.8, 6.8, 11, 0.6);
-
-    // Walkable Verandas on Ground, Floor 1, Floor 2
-    [0.36, 0.36 + floorH, 0.36 + floorH * 2].forEach((fy, flIdx) => {
-      addBox(blockA, wingW + 0.2, 0.24, 2.6, 0, fy - 0.12, -2.1, matWall);
-      walkableZones.push({
-        minX: AX - 17.6, maxX: AX + 17.6,
-        minZ: AZ - 3.3, maxZ: AZ - 1.1,
-        getY: () => fy,
-        name: flIdx === 0 ? 'Block A · Ground Veranda' : `Block A · Floor ${flIdx} Veranda`
-      });
-      // Safety parapet collision on Floor 1 & Floor 2 front edge so player doesn't fall off
-      if (flIdx > 0) {
-        registerSolid(AX - 11.8, fy + 0.6, AZ - 1.0, 12.2, 1.2, 0.3);
-        registerSolid(AX + 11.8, fy + 0.6, AZ - 1.0, 12.2, 1.2, 0.3);
-        registerSolid(AX, fy + 0.6, AZ - 1.0, 11.4, 1.2, 0.3);
-      }
-    });
-    addBox(blockA, wingW + 0.7, 0.2, 2.8, 0, 0.36 + totalH, -2.1, matWhiteTrim);
-
-    [-18, -12, -6, 0, 6, 12, 18].forEach(cx => {
-      addCol(blockA, 0.2, 0.22, totalH, cx, 0.36 + totalH / 2, -1.05);
-      addBox(blockA, 0.54, 0.22, 0.54, cx, 0.45, -1.05, matOrangePlinth);
-    });
-
-    [-15, -9, -3, 3, 9, 15].forEach(bx => {
-      if (Math.abs(bx) > 4) {
-        addBox(blockA, 2.4, 1.5, 0.1, bx - 1.3, 0.36 + 1.8, -3.15, matGlass, false, false);
-        addBox(blockA, 2.4, 1.5, 0.1, bx + 1.3, 0.36 + 1.8, -3.15, matGlass, false, false);
-        addBox(blockA, 2.2, 1.4, 0.1, bx - 1.3, 0.36 + floorH + 1.9, -3.15, matGlass, false, false);
-        addBox(blockA, 2.2, 1.4, 0.1, bx + 1.3, 0.36 + floorH + 1.9, -3.15, matGlass, false, false);
-        addBox(blockA, 2.2, 1.2, 0.1, bx - 1.3, 0.36 + floorH * 2 + 2.1, -3.15, matGlass, false, false);
-        addBox(blockA, 2.2, 1.2, 0.1, bx + 1.3, 0.36 + floorH * 2 + 2.1, -3.15, matGlass, false, false);
-      }
-    });
-
-    [-15, -9, 9, 15].forEach(bx => {
-      const r1 = 0.36 + floorH;
-      addBox(blockA, 5.6, 0.38, 0.18, bx, r1 + 0.19, -1.05, matWall);
-      addBox(blockA, 5.6, 0.18, 0.22, bx, r1 + 0.98, -1.05, matWall);
-      for (let s = -2.4; s <= 2.4; s += 0.4) addBox(blockA, 0.16, 0.56, 0.14, bx + s, r1 + 0.62, -1.05, matWall);
-      const r2 = 0.36 + floorH * 2;
-      addBox(blockA, 5.6, 0.95, 0.18, bx, r2 + 0.48, -1.05, matWall);
-      const gAw = createAwning(5.5, 0.85, 0.32); gAw.position.set(bx, 0.36 + 2.85, -1.0); blockA.add(gAw);
-    });
-
-    const rBaseY = 0.36 + totalH + 0.12, rPeakY = rBaseY + 2.1, rHalfD = 5.1;
-    const gShape = new THREE.Shape();
-    gShape.moveTo(-rHalfD, 0); gShape.lineTo(rHalfD, 0); gShape.lineTo(0, 2.1); gShape.closePath();
-    const gGeo = new THREE.ExtrudeGeometry(gShape, { depth: wingW + 1.2, bevelEnabled: false });
-    gGeo.rotateY(Math.PI / 2);
-    const gRoof = new THREE.Mesh(gGeo, matMetalRoof);
-    gRoof.position.set(-(wingW + 1.2) / 2, rBaseY, -5.5);
-    gRoof.castShadow = true; gRoof.receiveShadow = true;
-    blockA.add(gRoof); markDestructible(gRoof, 2);
-    addBox(blockA, wingW + 1.3, 0.18, 0.22, 0, rPeakY + 0.04, -5.5, matWhiteTrim);
-
-    // Central Walkable Staircase (Ground -> Floor 1 -> Floor 2)
-    function buildStairFlight(xCenter, zStart, zEnd, yStart, yEnd, steps = 10) {
-      const dz = (zEnd - zStart) / steps;
-      const dy = (yEnd - yStart) / steps;
-      for (let i = 0; i < steps; i++) {
-        const sy = yStart + dy * (i + 0.5);
-        const sz = zStart + dz * (i + 0.5);
-        addBox(blockA, 2.3, dy + 0.06, Math.abs(dz) + 0.04, xCenter, sy - 0.03, sz, matConcrete);
-      }
-      addBox(blockA, 0.08, 0.9, Math.abs(zEnd - zStart), xCenter - 1.1, (yStart + yEnd) / 2 + 0.45, (zStart + zEnd) / 2, matDarkWood);
-      addBox(blockA, 0.08, 0.9, Math.abs(zEnd - zStart), xCenter + 1.1, (yStart + yEnd) / 2 + 0.45, (zStart + zEnd) / 2, matDarkWood);
-
-      const minZ = Math.min(zStart, zEnd), maxZ = Math.max(zStart, zEnd);
-      walkableZones.push({
-        minX: AX + xCenter - 1.2, maxX: AX + xCenter + 1.2,
-        minZ: AZ + minZ, maxZ: AZ + maxZ,
-        getY: (wx, wz) => {
-          const localZ = wz - AZ;
-          const t = (localZ - zStart) / (zEnd - zStart);
-          return yStart + Math.max(0, Math.min(1, t)) * (yEnd - yStart);
-        },
-        name: 'Block A · Central Staircase'
-      });
-    }
-
-    buildStairFlight(-1.35, -3.3, -7.8, 0.36, 2.14, 10);
-    addBox(blockA, 5.6, 0.22, 1.8, 0, 2.03, -8.7, matConcrete);
-    walkableZones.push({ minX: AX - 2.8, maxX: AX + 2.8, minZ: AZ - 9.6, maxZ: AZ - 7.8, getY: () => 2.14, name: 'Block A · Stair Landing 1' });
-    buildStairFlight(1.35, -7.8, -3.3, 2.14, 3.91, 10);
-
-    buildStairFlight(-1.35, -3.3, -7.8, 3.91, 5.68, 10);
-    addBox(blockA, 5.6, 0.22, 1.8, 0, 5.57, -8.7, matConcrete);
-    walkableZones.push({ minX: AX - 2.8, maxX: AX + 2.8, minZ: AZ - 9.6, maxZ: AZ - 7.8, getY: () => 5.68, name: 'Block A · Stair Landing 2' });
-    buildStairFlight(1.35, -7.8, -3.3, 5.68, 7.46, 10);
-
-    // Projecting 2-story Portico
-    const portico = new THREE.Group();
-    blockA.add(portico);
-    addBox(portico, 11.8, 0.45, 8.9, 0, 0.225, 3.25, matConcrete);
-    walkableZones.push({ minX: AX - 5.9, maxX: AX + 5.9, minZ: AZ - 1.2, maxZ: AZ + 7.7, getY: () => 0.45, name: 'Block A · Main Portico' });
-
-    addBox(portico, 11.4, 0.32, 8.5, 0, 3.85, 3.25, matPavWall);
-    [-5.2, -1.73, 1.73, 5.2].forEach(cx => {
-      addBox(portico, 0.72, 0.48, 0.72, cx, 0.68, 7.15, matOrangePlinth);
-      addCol(portico, 0.22, 0.24, 3.05, cx, 2.38, 7.15);
-    });
-    [-5.2, 5.2].forEach(cx => {
-      addBox(portico, 0.72, 0.48, 0.72, cx, 0.68, 3.1, matOrangePlinth);
-      addCol(portico, 0.22, 0.24, 3.05, cx, 2.38, 3.1);
-    });
-    [-3.46, 0, 3.46].forEach(ax => {
-      const aw = createAwning(3.05, 0.85, 0.34); aw.position.set(ax, 3.22, 7.18); portico.add(aw);
-    });
-    [-5.25, 5.25].forEach((sx, i) => {
-      const saw = createAwning(3.4, 0.8, 0.32);
-      saw.rotation.y = (i === 0 ? -1 : 1) * Math.PI / 2;
-      saw.position.set(sx, 3.22, 5.12); portico.add(saw);
-    });
-
-    const signM = new THREE.Mesh(
-      new THREE.BoxGeometry(3.4, 0.88, 0.08),
-      new THREE.MeshStandardMaterial({ map: createSignboardTex(['COLLEGE OF ENGINEERING', 'KARUNAGAPPALLY', 'ADMINISTRATIVE (A) BLOCK'], [54, 42, 34]), roughness: 0.45 })
-    );
-    signM.position.set(-0.2, 3.92, 7.56); portico.add(signM); markDestructible(signM, 1);
-    const signD = new THREE.Mesh(
-      new THREE.BoxGeometry(3.15, 0.68, 0.08),
-      new THREE.MeshStandardMaterial({ map: createSignboardTex(['BLOCK - A', 'DEPARTMENT OF COMPUTER SCIENCE'], [40, 38]), roughness: 0.45 })
-    );
-    signD.position.set(3.45, 3.82, 7.56); portico.add(signD); markDestructible(signD, 1);
-
-    addBox(portico, 11.0, 3.65, 8.35, 0, 5.82, 3.18, matPavWall);
-    [-3.45, 0, 3.45].forEach(wx => { const w = createPavilionWindow(1.85, 1.45); w.position.set(wx, 5.85, 7.36); portico.add(w); });
-    [-5.52, 5.52].forEach((sx, i) => {
-      [1.7, 5.0].forEach(wz => {
-        const w = createPavilionWindow(1.75, 1.35);
-        w.rotation.y = (i === 0 ? -1 : 1) * Math.PI / 2;
-        w.position.set(sx, 5.85, wz); portico.add(w);
-      });
-    });
-
-    const pRoof = new THREE.Mesh(new THREE.CylinderGeometry(2.3, 9.2, 2.95, 4, 1).rotateY(Math.PI / 4).scale(1.02, 1, 0.82), matClayRoof);
-    pRoof.position.set(0, 7.65 + 1.475, 3.25); pRoof.castShadow = true; pRoof.receiveShadow = true; portico.add(pRoof); markDestructible(pRoof, 2);
-    addBox(portico, 13.1, 0.14, 10.5, 0, 7.62, 3.25, matWhiteTrim);
-
-    const cupola = new THREE.Group(); cupola.position.set(0, 10.55, 3.25); portico.add(cupola);
-    addBox(cupola, 3.2, 1.2, 2.7, 0, 0.6, 0, matRecessed);
-    addBox(cupola, 3.5, 0.18, 3.0, 0, 0.08, 0, matPavWall);
-    addBox(cupola, 3.6, 0.18, 3.1, 0, 1.2, 0, matPavWall);
-    for (let lx = -1.4; lx <= 1.4; lx += 0.22) {
-      addBox(cupola, 0.08, 0.96, 0.1, lx, 0.64, 1.38, matPavWall);
-      addBox(cupola, 0.08, 0.96, 0.1, lx, 0.64, -1.38, matPavWall);
-    }
-    for (let lz = -1.15; lz <= 1.15; lz += 0.22) {
-      addBox(cupola, 0.1, 0.96, 0.08, 1.62, 0.64, lz, matPavWall);
-      addBox(cupola, 0.1, 0.96, 0.08, -1.62, 0.64, lz, matPavWall);
-    }
-    const cupR = new THREE.Mesh(new THREE.ConeGeometry(2.85, 1.15, 4).rotateY(Math.PI / 4).scale(1.05, 1, 0.88), matCupolaRoof);
-    cupR.position.set(0, 1.82, 0); cupR.castShadow = true; cupola.add(cupR); markDestructible(cupR, 1);
-
-    const lawn = new THREE.Mesh(new THREE.CylinderGeometry(5.2, 5.4, 0.14, 32, 1, false, -Math.PI / 2, Math.PI), new THREE.MeshStandardMaterial({ map: createGrassTex(4, 2).map, roughness: 0.92 }));
-    lawn.scale.set(1.08, 1, 0.42); lawn.position.set(AX, 0.07, AZ + 7.7); lawn.receiveShadow = true; campus.add(lawn);
-    addBox(campus, 0.65, 0.25, 0.65, AX, 0.14, AZ + 8.9, matWhiteTrim);
-    addCol(campus, 0.04, 0.06, 7.6, AX, 4.0, AZ + 8.9, matPole);
-
-    // =========================================================================
-    // 8. OTHER CAMPUS BUILDINGS (B & C BLOCKS ROTATED 90° RIGHT NEXT TO EACH OTHER)
-    // =========================================================================
-    function createAcademicBlock(x, z, rotY, length, depth) {
-      const g = new THREE.Group();
-      g.position.set(x, 0, z);
-      g.rotation.y = rotY;
-      campus.add(g);
-
-      addBox(g, length + 0.6, 0.35, depth + 0.6, 0, 0.175, 0, matConcrete);
-      addBox(g, length, 7.0, depth, 0, 3.85, 0, matWall);
-      addBox(g, length + 0.4, 0.55, depth + 0.4, 0, 7.55, 0, matWhiteTrim);
-      addBox(g, length - 0.6, 0.2, depth - 0.6, 0, 7.45, 0, matFlatRoof);
-
-      const bays = Math.floor(length / 4.2);
-      const startX = -((bays - 1) * 4.2) / 2;
-      for (let i = 0; i < bays; i++) {
-        const bx = startX + i * 4.2;
-        addBox(g, 2.2, 1.4, 0.12, bx, 5.5, depth / 2 + 0.02, matGlass, false, false);
-        addBox(g, 2.2, 1.5, 0.12, bx, 2.0, depth / 2 + 0.02, matGlass, false, false);
-        const aw = createAwning(3.4, 0.85, 0.34, matAwningRoof);
-        aw.position.set(bx, 3.45, depth / 2 + 0.02);
-        g.add(aw);
-      }
-
-      const cos = Math.abs(Math.cos(rotY)), sin = Math.abs(Math.sin(rotY));
-      registerSolid(x, 3.8, z, length * cos + depth * sin, 7.6, length * sin + depth * cos);
-      return g;
-    }
-
-    // D Block (West, facing East toward main road)
-    createAcademicBlock(-48, 18, Math.PI / 2, 32, 8.2);
-    const dPlaza = new THREE.Mesh(new THREE.PlaneGeometry(11, 34), matPaver);
-    scaleBoxUV(dPlaza, 1, 34 / 11);
-    dPlaza.rotation.x = -Math.PI / 2;
-    dPlaza.position.set(-39, 0.04, 18); dPlaza.receiveShadow = true; campus.add(dPlaza);
-
-    // Chemistry Lab
-    const chem = new THREE.Group();
-    chem.position.set(-25, 0, 8);
-    addBox(chem, 8.2, 0.3, 6.2, 0, 0.15, 0, matConcrete);
-    addBox(chem, 7.6, 3.5, 5.6, 0, 2.0, 0, matWall);
-    addBox(chem, 8.0, 0.4, 6.0, 0, 3.9, 0, matWhiteTrim);
-    addBox(chem, 2.4, 1.4, 0.12, -1.6, 2.1, 2.82, matGlass, false, false);
-    addBox(chem, 1.4, 2.2, 0.12, 1.8, 1.4, 2.82, matDarkWood);
-    campus.add(chem);
-    registerSolid(-25, 2.0, 8, 8.2, 4.0, 6.2);
-
-    // C Block & B Block: Rotated 90° to the right (-Math.PI / 2) and placed right next to each other!
-    createAcademicBlock(44, -22, -Math.PI / 2, 22, 7.5);
-    createAcademicBlock(57, -22, -Math.PI / 2, 22, 7.5);
-
-    // Canteen (NW)
-    const canteen = new THREE.Group();
-    canteen.position.set(-37, 0, -35);
-    addBox(canteen, 10.5, 0.35, 9.5, 0, 0.175, 0, matConcrete);
-    [[-4.5, -4], [0, -4], [4.5, -4], [-4.5, 4], [0, 4], [4.5, 4], [-4.5, 0], [4.5, 0]].forEach(([cx, cz]) => {
-      addCol(canteen, 0.18, 0.2, 3.2, cx, 1.9, cz);
-    });
-    const cantRoof = new THREE.Mesh(new THREE.ConeGeometry(7.8, 2.6, 4).rotateY(Math.PI / 4).scale(1.05, 1, 0.95), matClayRoof);
-    cantRoof.position.set(0, 4.7, 0); cantRoof.castShadow = true; canteen.add(cantRoof); markDestructible(cantRoof, 1);
-    [[-2, -1.5], [2, -1.5], [-2, 1.5], [2, 1.5]].forEach(([tx, tz]) => {
-      addBox(canteen, 1.6, 0.75, 0.9, tx, 0.72, tz, matDarkWood);
-    });
-    campus.add(canteen);
-    walkableZones.push({ minX: -42.2, maxX: -31.8, minZ: -39.7, maxZ: -30.3, getY: () => 0.35, name: 'Campus Canteen' });
-
-    // =========================================================================
-    // 9. SPORTS GROUNDS
-    // =========================================================================
-    function createGoalPost(x, z, rotY) {
-      const g = new THREE.Group();
-      g.position.set(x, 0, z); g.rotation.y = rotY;
-      addCol(g, 0.06, 0.06, 2.2, -2.2, 1.1, 0, matPole);
-      addCol(g, 0.06, 0.06, 2.2, 2.2, 1.1, 0, matPole);
-      addBox(g, 4.5, 0.1, 0.1, 0, 2.2, 0, matPole);
-      campus.add(g);
-    }
-
-    const cg = new THREE.Group(); cg.position.set(-48, 0.03, -10);
-    addBox(cg, 26, 0.04, 17, 0, 0, 0, matTurf, false, true);
-    addBox(cg, 24, 0.05, 0.15, 0, 0.01, -7.5, matWhiteTrim, false, false);
-    addBox(cg, 24, 0.05, 0.15, 0, 0.01, 7.5, matWhiteTrim, false, false);
-    addBox(cg, 0.15, 0.05, 15, -12, 0.01, 0, matWhiteTrim, false, false);
-    addBox(cg, 0.15, 0.05, 15, 12, 0.01, 0, matWhiteTrim, false, false);
-    campus.add(cg);
-    createGoalPost(-60, -10, Math.PI / 2);
-    createGoalPost(-36, -10, Math.PI / 2);
-
-    const fg = new THREE.Group(); fg.position.set(16, 0.03, -2);
-    addBox(fg, 28, 0.04, 16, 0, 0, 0, matTurf, false, true);
-    addBox(fg, 26, 0.05, 0.16, 0, 0.01, -7.2, matWhiteTrim, false, false);
-    addBox(fg, 26, 0.05, 0.16, 0, 0.01, 7.2, matWhiteTrim, false, false);
-    addBox(fg, 0.16, 0.05, 14.4, -13, 0.01, 0, matWhiteTrim, false, false);
-    addBox(fg, 0.16, 0.05, 14.4, 13, 0.01, 0, matWhiteTrim, false, false);
-    addBox(fg, 0.16, 0.05, 14.4, 0, 0.01, 0, matWhiteTrim, false, false);
-    const cCirc = new THREE.Mesh(new THREE.RingGeometry(2.5, 2.68, 32), matWhiteTrim);
-    cCirc.rotation.x = -Math.PI / 2; cCirc.position.y = 0.04; fg.add(cCirc);
-    campus.add(fg);
-    createGoalPost(3, -2, Math.PI / 2);
-    createGoalPost(29, -2, Math.PI / 2);
-
-    const vc = new THREE.Group(); vc.position.set(14, 0.04, 21);
-    addBox(vc, 20, 0.06, 11, 0, 0, 0, matCourt, false, true);
-    addBox(vc, 18, 0.07, 0.12, 0, 0.01, -4.5, matWhiteTrim, false, false);
-    addBox(vc, 18, 0.07, 0.12, 0, 0.01, 4.5, matWhiteTrim, false, false);
-    addBox(vc, 0.12, 0.07, 9, -9, 0.01, 0, matWhiteTrim, false, false);
-    addBox(vc, 0.12, 0.07, 9, 9, 0.01, 0, matWhiteTrim, false, false);
-    addCol(vc, 0.05, 0.05, 2.5, 0, 1.25, -4.8, matPole);
-    addCol(vc, 0.05, 0.05, 2.5, 0, 1.25, 4.8, matPole);
-    addBox(vc, 0.04, 0.95, 9.6, 0, 1.95, 0, new THREE.MeshStandardMaterial({ color: 0xe2e8f0, wireframe: true }));
-    campus.add(vc);
-
-    // =========================================================================
-    // 10. POND, SWAMP, BAMBOO & DENSE TROPICAL TREES (NO PINK TREES!)
-    // =========================================================================
-    export const pondWater = new THREE.Mesh(new THREE.CircleGeometry(8.5, 32), matWater);
-    pondWater.rotation.x = -Math.PI / 2; pondWater.position.set(-48, 0.06, 44);
-    pondWater.scale.set(1.15, 0.85, 1); campus.add(pondWater);
-    [[-46, 43], [-50, 45], [-47, 46], [-45, 41]].forEach(([px, pz]) => {
-      const pad = new THREE.Mesh(new THREE.CircleGeometry(0.45, 14), new THREE.MeshStandardMaterial({ color: 0x2d7020 }));
-      pad.rotation.x = -Math.PI / 2; pad.position.set(px, 0.08, pz); campus.add(pad);
-    });
-
-    export const swampWater = new THREE.Mesh(new THREE.CircleGeometry(17, 36), matWater);
-    swampWater.rotation.x = -Math.PI / 2; swampWater.position.set(32, 0.05, 42);
-    swampWater.scale.set(1.4, 0.85, 1); campus.add(swampWater);
-    // Swamp reeds: one instanced draw call (textured culms with cattail heads).
-    {
-      const matReed = new THREE.MeshStandardMaterial({ map: reedTex.map, roughness: 0.84, metalness: 0.0, color: 0xe2e9d4 });
-      const NR = 80;
-      const reedGeo = new THREE.CylinderGeometry(0.024, 0.052, 1, 5, 1, false);
-      reedGeo.translate(0, 0.5, 0);
-      const reedInst = new THREE.InstancedMesh(reedGeo, matReed, NR);
-      const rm = new THREE.Matrix4(), rq = new THREE.Quaternion(), re = new THREE.Euler(), rp = new THREE.Vector3(), rs = new THREE.Vector3(), rc = new THREE.Color();
-      for (let i = 0; i < NR; i++) {
-        const ang = Math.random() * Math.PI * 2, rad = 4 + Math.random() * 14;
-        const rx = 32 + Math.cos(ang) * rad * 1.3, rz = 42 + Math.sin(ang) * rad * 0.8;
-        const h = 1.05 + Math.random() * 1.55, w = 0.85 + Math.random() * 0.55;
-        rq.setFromEuler(re.set((Math.random() - 0.5) * 0.18, Math.random() * 6.28, (Math.random() - 0.5) * 0.18));
-        rm.compose(rp.set(rx, 0.02, rz), rq, rs.set(w, h, w));
-        reedInst.setMatrixAt(i, rm);
-        rc.setHSL(0.25 + (Math.random() - 0.5) * 0.05, 0.3 + Math.random() * 0.14, 0.58 + Math.random() * 0.18);
-        reedInst.setColorAt(i, rc);
-      }
-      reedInst.instanceMatrix.needsUpdate = true;
-      if (reedInst.instanceColor) reedInst.instanceColor.needsUpdate = true;
-      reedInst.castShadow = true; reedInst.receiveShadow = true;
-      reedInst.frustumCulled = false;
-      reedInst.name = 'SwampReeds';
-      campus.add(reedInst);
-    }
-
-    // Bamboo grove: instanced waxy culms with textured nodes, raised node rings
-    // and arching leaf sprays. All 48 culms + rings + leaves cost 3 draw calls.
-    const bambooGroup = new THREE.Group();
-    bambooGroup.name = 'BambooGrove';
-    campus.add(bambooGroup);
-    {
-      const NB = 48;
-      const culmGeo = new THREE.CylinderGeometry(0.58, 1.0, 1, 10, 1, true);
-      culmGeo.translate(0, 0.5, 0);
-      bambooTex.map.repeat.set(1, 2.3);
-      bambooTex.bumpMap.repeat.set(1, 2.3);
-      const culmMat = new THREE.MeshStandardMaterial({
-        map: bambooTex.map, bumpMap: bambooTex.bumpMap, bumpScale: 0.06,
-        roughness: 0.36, metalness: 0.0, envMapIntensity: 0.85, color: 0xffffff
-      });
-      const culmInst = new THREE.InstancedMesh(culmGeo, culmMat, NB);
-      culmInst.castShadow = true; culmInst.receiveShadow = true; culmInst.frustumCulled = false;
-      culmInst.name = 'BambooCulms';
-
-      const ringGeo = new THREE.TorusGeometry(1, 0.085, 5, 12);
-      ringGeo.rotateX(Math.PI / 2);
-      const ringMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.5, metalness: 0.0 });
-      const ringList = [];
-
-      const leafGeo = (() => {
-        const SEG = 4;
-        const pos = [], col = [], idx = [];
-        for (let i = 0; i <= SEG; i++) {
-          const t = i / SEG;
-          const w = 0.5 * Math.pow(Math.sin(Math.min(1, t * 1.02 + 0.04) * Math.PI), 0.72) * (1.0 - 0.35 * t);
-          const y = Math.sin(t * Math.PI * 0.62) * 0.34 - t * t * 0.58;
-          const z = t;
-          pos.push(-w, y, z, w, y, z);
-          const sh = 0.45 + 0.75 * t;
-          col.push(sh * 0.82, sh * 0.95, sh * 0.6, sh * 0.9, sh * 1.0, sh * 0.66);
-          if (i < SEG) { const a = i * 2; idx.push(a, a + 1, a + 2, a + 2, a + 1, a + 3); }
-        }
-        const g = new THREE.BufferGeometry();
-        g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-        g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
-        g.setIndex(idx);
-        g.computeVertexNormals();
-        return g;
-      })();
-      const leafMat = new THREE.MeshStandardMaterial({ color: 0xffffff, vertexColors: true, roughness: 0.68, metalness: 0.0, side: THREE.DoubleSide, envMapIntensity: 0.5 });
-      const leafPalette = [[0.13, 0.30, 0.06], [0.17, 0.36, 0.075], [0.22, 0.42, 0.09], [0.27, 0.47, 0.11], [0.11, 0.26, 0.055]];
-      const leafMats = [], leafCols = [];
-      let seed = 0x9e3779b9;
-      const rnd = () => { seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0; return seed / 4294967296; };
-      const _bm = new THREE.Matrix4(), _bq = new THREE.Quaternion(), _be = new THREE.Euler(), _bp = new THREE.Vector3(), _bs = new THREE.Vector3();
-      const _axis = new THREE.Vector3(), _c = new THREE.Color();
-      for (let i = 0; i < NB; i++) {
-        const bx = 17 + rnd() * 10, bz = -37 + rnd() * 11;
-        const bh = 8 + rnd() * 6;
-        const rBase = 0.075 + rnd() * 0.035;
-        const leanZ = (rnd() - 0.5) * 0.13, leanX = (rnd() - 0.5) * 0.13;
-        _bq.setFromEuler(_be.set(leanX, rnd() * 6.283, leanZ));
-        _bm.compose(_bp.set(bx, 0, bz), _bq, _bs.set(rBase, bh, rBase));
-        culmInst.setMatrixAt(i, _bm);
-        _c.setHSL(0.225 + (rnd() - 0.5) * 0.05, 0.42 + rnd() * 0.16, 0.5 + rnd() * 0.28);
-        culmInst.setColorAt(i, _c);
-        _axis.set(0, 1, 0).applyQuaternion(_bq);
-        // raised node rings every ~0.9 m
-        const step = 0.85 + rnd() * 0.25;
-        for (let h = step * 0.8; h < bh - 0.4; h += step) {
-          const f = h / bh;
-          const rr = rBase * (1.06 - 0.46 * f);
-          _bm.compose(_bp.set(bx + _axis.x * h, Math.max(0.05, _axis.y * h), bz + _axis.z * h), _bq, _bs.set(rr, rr, rr));
-          ringList.push(_bm.clone());
-        }
-        // arching leaf sprays over the upper half of each culm
-        const leafStart = bh * (0.46 + rnd() * 0.1);
-        const nLeaves = 26 + Math.floor(rnd() * 10);
-        for (let k = 0; k < nLeaves; k++) {
-          const h = leafStart + rnd() * (bh - leafStart + 0.2);
-          const f = h / bh;
-          const yaw = rnd() * 6.283;
-          const up = rnd() < 0.28;
-          const pitch = up ? (-0.12 - rnd() * 0.42) : (0.12 + rnd() * 0.8);
-          _be.set(pitch, yaw, (rnd() - 0.5) * 0.7, 'YXZ');
-          _bq.setFromEuler(_be);
-          const ll = 0.62 + rnd() * 0.55 + (1 - f) * 0.12;
-          const ww = 0.16 + rnd() * 0.07;
-          _bm.compose(_bp.set(bx + _axis.x * h, _axis.y * h, bz + _axis.z * h), _bq, _bs.set(ww, ww, ll));
-          leafMats.push(_bm.clone());
-          leafCols.push(leafPalette[Math.floor(rnd() * leafPalette.length)]);
-        }
-      }
-      culmInst.instanceMatrix.needsUpdate = true;
-      if (culmInst.instanceColor) culmInst.instanceColor.needsUpdate = true;
-      bambooGroup.add(culmInst);
-
-      const ringInst = new THREE.InstancedMesh(ringGeo, ringMat, ringList.length);
-      for (let i = 0; i < ringList.length; i++) {
-        ringInst.setMatrixAt(i, ringList[i]);
-        _c.setRGB(0.30 + rnd() * 0.12, 0.38 + rnd() * 0.12, 0.17 + rnd() * 0.08);
-        ringInst.setColorAt(i, _c);
-      }
-      ringInst.instanceMatrix.needsUpdate = true;
-      if (ringInst.instanceColor) ringInst.instanceColor.needsUpdate = true;
-      ringInst.castShadow = false; ringInst.receiveShadow = false; ringInst.frustumCulled = false;
-      ringInst.name = 'BambooNodes';
-      bambooGroup.add(ringInst);
-
-      const leafInst = new THREE.InstancedMesh(leafGeo, leafMat, leafMats.length);
-      for (let i = 0; i < leafMats.length; i++) {
-        leafInst.setMatrixAt(i, leafMats[i]);
-        const lc = leafCols[i];
-        _c.setRGB(lc[0], lc[1], lc[2]);
-        leafInst.setColorAt(i, _c);
-      }
-      leafInst.instanceMatrix.needsUpdate = true;
-      if (leafInst.instanceColor) leafInst.instanceColor.needsUpdate = true;
-      leafInst.castShadow = true; leafInst.receiveShadow = false; leafInst.frustumCulled = false;
-      leafInst.name = 'BambooLeaves';
-      bambooGroup.add(leafInst);
-    }
-
-    // Lush sunlit trees — smooth multi-lump canopies & curved coconut palms,
-    // drawn with three instanced meshes instead of ~500 individual draw calls.
-    const matBark = new THREE.MeshStandardMaterial({ map: barkTex.map, bumpMap: barkTex.bumpMap, bumpScale: 0.14, roughness: 0.94, metalness: 0.0 });
-    const leafMats = [
-      new THREE.MeshStandardMaterial({ color: 0x2c6e1f, roughness: 0.82 }),
-      new THREE.MeshStandardMaterial({ color: 0x3a8426, roughness: 0.8 }),
-      new THREE.MeshStandardMaterial({ color: 0x4b9830, roughness: 0.78 })
-    ];
-    export const treeKeepouts = [];
-    const treeDefs = [], palmDefs = [];
-
-    function addTree(tx, tz, s = 1) {
-      treeDefs.push({ x: tx, z: tz, s, seed: Math.random() * 1e6 + 17 });
-      treeKeepouts.push({ x: tx, z: tz, r: 0.54 * s + 0.12 });
-    }
-
-    function addPalm(tx, tz, s = 1) {
-      palmDefs.push({ x: tx, z: tz, s, seed: Math.random() * 1e6 + 31 });
-      treeKeepouts.push({ x: tx, z: tz, r: 0.42 * s + 0.1 });
-    }
-
-    // Dense tree ring & campus greenery (~60 mature trees + 8 palms)
-    for (let x = -76; x <= 76; x += 13) {
-      addTree(x + (Math.random() - 0.5) * 4, -52 + (Math.random() - 0.5) * 4, 1.2 + Math.random() * 0.4);
-      if (Math.abs(x + 5) > 10) addTree(x + (Math.random() - 0.5) * 4, 60 + (Math.random() - 0.5) * 4, 1.15 + Math.random() * 0.35);
-    }
-    for (let z = -46; z <= 54; z += 13) {
-      addTree(-74 + (Math.random() - 0.5) * 4, z, 1.2 + Math.random() * 0.35);
-      addTree(74 + (Math.random() - 0.5) * 4, z, 1.2 + Math.random() * 0.35);
-    }
-    const extraTrees = [
-      [8, -25, 1.05], [13, -24, 1.1], [-23, -28, 1.15], [-26, -18, 1.1],
-      [-28, 28, 1.15], [-34, 42, 1.2], [-58, 36, 1.25], [-62, 16, 1.2],
-      [-62, -26, 1.3], [-44, -46, 1.3], [-18, -46, 1.25], [32, -38, 1.25],
-      [68, -32, 1.25], [68, 12, 1.3], [58, 28, 1.2], [52, 48, 1.35],
-      [-14, 38, 1.15], [-20, 48, 1.1], [2, 12, 0.95], [34, 4, 1.1],
-      [26, 16, 1.05], [46, 14, 1.15], [-16, 10, 1.0], [18, 34, 1.15]
-    ];
-    extraTrees.forEach(([tx, tz, ts]) => addTree(tx, tz, ts));
-    [[10, -27], [15, -26], [-21, -24], [-40, 46], [18, 46], [56, -8], [-12, 42], [4, 42]].forEach(([px, pz]) => addPalm(px, pz, 1.05));
-
-    (function buildCampusTrees() {
-      const Y_AXIS = new THREE.Vector3(0, 1, 0), Z_AXIS = new THREE.Vector3(0, 0, 1);
-      const trunkMats = [], blobs = [], frondData = [];
-      const _q = new THREE.Quaternion(), _e = new THREE.Euler(), _p = new THREE.Vector3(), _s = new THREE.Vector3(), _m = new THREE.Matrix4();
-
-      // ---- broadleaf trees: trunk + flare + limbs + clustered canopy lumps
-      const trunkPalette = [[0.085, 0.225, 0.036], [0.105, 0.265, 0.042], [0.13, 0.305, 0.048], [0.16, 0.34, 0.055], [0.205, 0.39, 0.065]];
-      const sunPalette = [[0.23, 0.42, 0.072], [0.27, 0.46, 0.08], [0.30, 0.49, 0.09]];
-      for (const td of treeDefs) {
-        let seed = td.seed;
-        const rand = () => { seed = (seed * 16807 + 12345) % 2147483647; return (seed & 0xfffff) / 0xfffff; };
-        const s = td.s, x = td.x, z = td.z;
-        const trunkH = (2.6 + rand() * 0.6) * s;
-        _q.setFromEuler(_e.set((rand() - 0.5) * 0.08, rand() * 6.283, (rand() - 0.5) * 0.08));
-        trunkMats.push(new THREE.Matrix4().compose(_p.set(x, 0, z), _q, _s.set(1.0 * s, trunkH + 0.25 * s, 1.0 * s)));
-        _q.identity();
-        trunkMats.push(new THREE.Matrix4().compose(_p.set(x, 0, z), _q, _s.set(1.65 * s, 0.55 * s, 1.65 * s)));
-        for (let b = 0; b < 3; b++) {
-          const a = rand() * 6.283, tilt = 0.5 + rand() * 0.42, len = (1.15 + rand() * 0.55) * s;
-          const dir = new THREE.Vector3(Math.cos(a) * Math.sin(tilt), Math.cos(tilt), Math.sin(a) * Math.sin(tilt));
-          const qb = new THREE.Quaternion().setFromUnitVectors(Y_AXIS, dir);
-          const baseY = (1.85 + rand() * 0.75) * s;
-          trunkMats.push(new THREE.Matrix4().compose(new THREE.Vector3(x, baseY, z), qb, new THREE.Vector3(0.42 * s, len, 0.42 * s)));
-        }
-        const addBlob = (bx, by, bz, r, sx, sy, sz, tint) => {
-          const qb = new THREE.Quaternion().setFromEuler(new THREE.Euler((rand() - 0.5) * 0.45, rand() * 6.283, (rand() - 0.5) * 0.45));
-          blobs.push({ m: new THREE.Matrix4().compose(new THREE.Vector3(bx, by, bz), qb, new THREE.Vector3(r * sx, r * sy, r * sz)), c: tint });
-        };
-        // main dome + ring of side lumps + low skirt + sun-kissed crown
-        addBlob(x, 3.95 * s, z, 1.62 * s, 1.12, 0.88, 1.08, trunkPalette[2]);
-        for (let i = 0; i < 5; i++) {
-          const a = i / 5 * 6.283 + rand() * 0.65, rad = (1.15 + rand() * 0.35) * s;
-          addBlob(x + Math.cos(a) * rad, (3.45 + rand() * 0.55) * s, z + Math.sin(a) * rad, (0.95 + rand() * 0.3) * s, 1.08, 0.86, 1.04, trunkPalette[Math.floor(rand() * trunkPalette.length)]);
-        }
-        addBlob(x + (rand() - 0.5) * 1.9 * s, 3.12 * s, z + (rand() - 0.5) * 1.9 * s, 0.92 * s, 1.06, 0.8, 1.0, trunkPalette[1]);
-        for (let i = 0; i < 2; i++) {
-          addBlob(x + (rand() - 0.5) * 1.5 * s, (4.75 + rand() * 0.35) * s, z + (rand() - 0.5) * 1.5 * s, (0.95 + rand() * 0.25) * s, 1.1, 0.82, 1.0, sunPalette[Math.floor(rand() * sunPalette.length)]);
-        }
-      }
-
-      // ---- coconut palms: slim trunk + arched, serrated ribbon fronds -------
-      const frondPos = [], frondCol = [], frondIdx = [];
-      const FS = 8;
-      for (let i = 0; i <= FS; i++) {
-        const t = i / FS;
-        const fx = t;
-        const fy = 0.16 * Math.sin(t * Math.PI) - 0.44 * t * t;
-        const ser = 0.72 + 0.28 * Math.abs(Math.sin(t * 24 + 0.4));
-        const w = 0.14 * Math.pow(Math.sin(Math.min(1, t * 1.04) * Math.PI), 0.5) * ser;
-        const zc = (i % 2 ? 0.018 : -0.018) * t;
-        frondPos.push(fx, fy, zc - w, fx, fy, zc + w);
-        const sh = 0.5 + 0.6 * t;
-        frondCol.push(sh * 0.72, sh * 0.9, sh * 0.55, sh * 0.86, sh, sh * 0.62);
-        if (i < FS) { const a = i * 2; frondIdx.push(a, a + 1, a + 2, a + 2, a + 1, a + 3); }
-      }
-      const frondGeo = new THREE.BufferGeometry();
-      frondGeo.setAttribute('position', new THREE.Float32BufferAttribute(frondPos, 3));
-      frondGeo.setAttribute('color', new THREE.Float32BufferAttribute(frondCol, 3));
-      frondGeo.setIndex(frondIdx);
-      frondGeo.computeVertexNormals();
-      const frondMat = new THREE.MeshStandardMaterial({ color: 0xffffff, vertexColors: true, roughness: 0.8, metalness: 0, side: THREE.DoubleSide, envMapIntensity: 0.5 });
-      const FRONDS = 12;
-      const palmPal = [[0.11, 0.26, 0.045], [0.14, 0.31, 0.05], [0.16, 0.35, 0.06], [0.19, 0.39, 0.07]];
-      const qYaw = new THREE.Quaternion(), qPitch = new THREE.Quaternion();
-      for (const pd of palmDefs) {
-        let seed = pd.seed;
-        const rand = () => { seed = (seed * 16807 + 12345) % 2147483647; return (seed & 0xfffff) / 0xfffff; };
-        const s = pd.s, x = pd.x, z = pd.z, h = 6.1 * s;
-        _q.identity();
-        trunkMats.push(new THREE.Matrix4().compose(_p.set(x, 0, z), _q, _s.set(0.6 * s, h, 0.6 * s)));
-        // crown knob
-        trunkMats.push(new THREE.Matrix4().compose(_p.set(x, h - 0.25 * s, z), _q, _s.set(1.05 * s, 0.55 * s, 1.05 * s)));
-        for (let f = 0; f < FRONDS; f++) {
-          const dead = f >= FRONDS - 2;
-          const a = (f / (FRONDS - 2)) * 6.283 + rand() * 0.35 + pd.x * 0.7;
-          const pitch = dead ? -0.95 - rand() * 0.25 : -0.18 + rand() * 0.42;
-          qYaw.setFromAxisAngle(Y_AXIS, a);
-          qPitch.setFromAxisAngle(Z_AXIS, pitch);
-          const q = qYaw.clone().multiply(qPitch);
-          const len = (dead ? 1.9 : 2.55 + rand() * 0.55) * s;
-          const m = new THREE.Matrix4().compose(new THREE.Vector3(x, h + (dead ? 0.05 : 0.12) * s, z), q, new THREE.Vector3(len, len, len * 1.15));
-          const tint = dead ? [0.21, 0.15, 0.075] : (f === 0 ? [0.21, 0.41, 0.085] : palmPal[Math.floor(rand() * palmPal.length)]);
-          frondData.push({ m, c: tint });
-        }
-      }
-
-      // ---- bake instanced meshes (3 draw calls for all campus trees) --------
-      const trunkGeo = new THREE.CylinderGeometry(0.16, 0.29, 1, 9, 1, false);
-      trunkGeo.translate(0, 0.5, 0);
-      const trunkInst = new THREE.InstancedMesh(trunkGeo, matBark, trunkMats.length);
-      for (let i = 0; i < trunkMats.length; i++) trunkInst.setMatrixAt(i, trunkMats[i]);
-      trunkInst.instanceMatrix.needsUpdate = true;
-      trunkInst.castShadow = true; trunkInst.receiveShadow = true; trunkInst.frustumCulled = false;
-      trunkInst.name = 'CampusTreeTrunks';
-      campus.add(trunkInst);
-
-      const blobGeo = new THREE.IcosahedronGeometry(1, 2);
-      {
-        const p = blobGeo.attributes.position;
-        const col = new Float32Array(p.count * 3);
-        for (let i = 0; i < p.count; i++) {
-          const vx = p.getX(i), vy = p.getY(i), vz = p.getZ(i);
-          const l = Math.hypot(vx, vy, vz) || 1;
-          const nx = vx / l, ny = vy / l, nz = vz / l;
-          const r = 1 + 0.13 * Math.sin(nx * 4.3 + ny * 2.9 + 1.2) * Math.sin(nz * 3.7 + 0.6) + 0.06 * Math.sin(ny * 6.1 + nx * 2.2 + nz * 1.7);
-          p.setXYZ(i, nx * r, ny * r, nz * r);
-          const shade = 0.62 + 0.46 * Math.max(0, ny * 0.5 + 0.5);
-          col[i * 3] = shade; col[i * 3 + 1] = shade * 1.02; col[i * 3 + 2] = shade * 0.9;
-        }
-        p.needsUpdate = true;
-        blobGeo.setAttribute('color', new THREE.BufferAttribute(col, 3));
-        blobGeo.computeVertexNormals();
-      }
-      const blobMat = new THREE.MeshStandardMaterial({ color: 0xffffff, map: foliageTex.map, bumpMap: foliageTex.bumpMap, bumpScale: 0.24, vertexColors: true, roughness: 0.82, metalness: 0.0, envMapIntensity: 0.4 });
-      const canopyInst = new THREE.InstancedMesh(blobGeo, blobMat, blobs.length);
-      const tintCol = new THREE.Color();
-      for (let i = 0; i < blobs.length; i++) {
-        canopyInst.setMatrixAt(i, blobs[i].m);
-        tintCol.setRGB(blobs[i].c[0], blobs[i].c[1], blobs[i].c[2]);
-        canopyInst.setColorAt(i, tintCol);
-      }
-      canopyInst.instanceMatrix.needsUpdate = true;
-      if (canopyInst.instanceColor) canopyInst.instanceColor.needsUpdate = true;
-      canopyInst.castShadow = true; canopyInst.receiveShadow = true; canopyInst.frustumCulled = false;
-      canopyInst.name = 'CampusTreeCanopies';
-      campus.add(canopyInst);
-
-      const frondInst = new THREE.InstancedMesh(frondGeo, frondMat, frondData.length);
-      for (let i = 0; i < frondData.length; i++) {
-        frondInst.setMatrixAt(i, frondData[i].m);
-        const c = frondData[i].c;
-        tintCol.setRGB(c[0], c[1], c[2]);
-        frondInst.setColorAt(i, tintCol);
-      }
-      frondInst.instanceMatrix.needsUpdate = true;
-      if (frondInst.instanceColor) frondInst.instanceColor.needsUpdate = true;
-      frondInst.castShadow = true; frondInst.receiveShadow = false; frondInst.frustumCulled = false;
-      frondInst.name = 'CampusPalmFronds';
-      campus.add(frondInst);
-    })();
-
+registerHmrModule('World', { campus, solidBoxes, walkableZones, destructibles, streetLampLights, AX, AZ, dispose: _disposeCampusWorld, sharedUniforms: null });

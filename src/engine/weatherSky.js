@@ -4,7 +4,11 @@
 import { camera, container, renderer, scene } from './renderer.js';
 import { _perf } from './state.js';
 import { createSkyClouds } from './skyClouds.js';
-import { createHorizon } from './horizon.js';
+import './openWorld.js';
+import { recycleHmrModule, registerHmrModule } from './hmrState.js';
+
+// Tear down the previous module instance BEFORE anything is created below.
+recycleHmrModule('WeatherSky');
 
     // =========================================================================
     // 2. AllWeatherJS sky and campus reflection probe
@@ -52,7 +56,8 @@ import { createHorizon } from './horizon.js';
       }
     }
     export function renderWeatherSky() {
-      if (!weatherSky || scene.background) return;
+      // The AWX sky canvas is hidden: skyClouds.js owns the visible sky now.
+      if (!weatherSky || scene.background || skyCanvas.hidden) return;
       camera.updateWorldMatrix(true,false);
       camera.matrixWorld.decompose(skyCamera.position,skyCamera.quaternion,skyCamera.scale);
       if (skyCamera.aspect !== camera.aspect || skyCamera.fov !== camera.fov || skyCamera.zoom !== camera.zoom) {
@@ -68,18 +73,49 @@ import { createHorizon } from './horizon.js';
       skyRenderer.render(skyScene,skyCamera); atmosphere.frames++;
     }
     skyCanvas.hidden = true; // AllWeather sky replaced by skyClouds.js
-    const skyClouds = createSkyClouds(THREE, scene, skyUniforms, _perf);
-    createHorizon(THREE, scene, skyClouds);
+    export const skyClouds = createSkyClouds(THREE, scene, skyUniforms, _perf);
     const pmrem = new THREE.PMREMGenerator(renderer);
     let currentEnvRT = null;
-    export function rebuildEnvMap(topHex, horizHex, groundHex) {
-      const envScene = new THREE.Scene();
+    // Module-scope disposer so the previous HMR instance can be torn down.
+    function _disposeWeatherSky() {
+      try { if (skyClouds && skyClouds.dispose) skyClouds.dispose(); } catch (err) {}
+      try { if (currentEnvRT) currentEnvRT.dispose(); } catch (err) {}
+      try { if (pmrem && pmrem.dispose) pmrem.dispose(); } catch (err) {}
+      try { if (skyRenderer) skyRenderer.dispose(); } catch (err) {}
+      skyRenderer = null;
+      currentEnvRT = null;
+      try {
+        if (_envScene) {
+          _envScene.traverse(o => { if (o.geometry) o.geometry.dispose(); if (o.material) o.material.dispose(); });
+          _envScene = null; _envGeo = null; _envColAttr = null; _envSunMesh = null;
+        }
+      } catch (err) {}
+      try { scene.environment = null; } catch (err) {}
+    }
+
+    // Cached probe scene: env maps rebuild roughly twice a second while the
+    // time-of-day cycles, so the dome geometry/materials/color buffer persist
+    // and only the color attribute + sun transform are rewritten in place.
+    let _envScene = null, _envGeo = null, _envColAttr = null, _envSunMesh = null;
+    const _envDir = new THREE.Vector3(), _envTc = new THREE.Color(), _envGnd = new THREE.Color(0x33261a);
+    export function rebuildEnvMap(groundColor) {
+      if (!_envScene) {
+        _envScene = new THREE.Scene();
+        _envGeo = new THREE.SphereGeometry(40, 32, 20);
+        const pos = _envGeo.attributes.position;
+        _envColAttr = new THREE.BufferAttribute(new Float32Array(pos.count * 3), 3);
+        _envGeo.setAttribute('color', _envColAttr);
+        _envScene.add(new THREE.Mesh(_envGeo, new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.BackSide })));
+        _envSunMesh = new THREE.Mesh(new THREE.SphereGeometry(2.6, 12, 8), new THREE.MeshBasicMaterial({ color: 0xffffff }));
+        _envScene.add(_envSunMesh);
+      }
       // Vertex-coloured sky dome -> smooth gradient probe for rough & glossy PBR.
-      const geo = new THREE.SphereGeometry(40, 32, 20);
-      const pos = geo.attributes.position;
-      const cols = new Float32Array(pos.count * 3);
-      const cTop = new THREE.Color(topHex), cHor = new THREE.Color(horizHex), cGnd = new THREE.Color(groundHex);
-      const tc = new THREE.Color();
+      // Colours are linear (skyUniforms / timeOfDay state), matching PMREM space.
+      const pos = _envGeo.attributes.position;
+      const cols = _envColAttr.array;
+      const cTop = skyUniforms.topColor.value, cHor = skyUniforms.horizonColor.value;
+      const cGnd = groundColor && groundColor.isColor ? groundColor : _envGnd;
+      const tc = _envTc;
       for (let i = 0; i < pos.count; i++) {
         const x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i);
         const len = Math.hypot(x, y, z) || 1;
@@ -91,17 +127,16 @@ import { createHorizon } from './horizon.js';
         }
         cols[i * 3] = tc.r; cols[i * 3 + 1] = tc.g; cols[i * 3 + 2] = tc.b;
       }
-      geo.setAttribute('color', new THREE.BufferAttribute(cols, 3));
-      envScene.add(new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.BackSide })));
+      _envColAttr.needsUpdate = true;
       // Sun hotspot so glass / water / roof get a crisp reflection.
-      const sd = skyUniforms.sunDir.value.clone();
-      const sunMesh = new THREE.Mesh(new THREE.SphereGeometry(2.6, 12, 8), new THREE.MeshBasicMaterial({ color: skyUniforms.sunColor.value.clone().multiplyScalar(4.0) }));
-      sunMesh.position.copy(sd).multiplyScalar(34);
-      envScene.add(sunMesh);
+      const sd = _envDir.copy(skyUniforms.sunDir.value);
+      sd.y = Math.max(sd.y, 0.08);
+      sd.normalize();
+      _envSunMesh.position.copy(sd).multiplyScalar(34);
+      _envSunMesh.material.color.copy(skyUniforms.sunColor.value).multiplyScalar(4.0);
       if (currentEnvRT) currentEnvRT.dispose();
-      currentEnvRT = pmrem.fromScene(envScene, 0.04);
+      currentEnvRT = pmrem.fromScene(_envScene, 0.04);
       scene.environment = currentEnvRT.texture;
-      geo.dispose(); sunMesh.geometry.dispose();
-      envScene.traverse(o => { if (o.material) o.material.dispose(); });
     }
 
+    registerHmrModule('WeatherSky', { skyUniforms, climate, renderWeatherSky, resizeSky, skyClouds, dispose: _disposeWeatherSky, sharedUniforms: skyUniforms });

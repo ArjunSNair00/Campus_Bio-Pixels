@@ -49,6 +49,11 @@ export default function BottomDock() {
             </button>
           ))}
         </div>
+        <div className="dock-group dock-time-group">
+          <span className="dock-label">Time</span>
+          <input id="tod" type="range" min="0" max="24" step="0.02" defaultValue="7.5" aria-label="Time of day" title="Time of day (0-24h)" />
+          <span id="tod-clock">07:30</span>
+        </div>
         <div className="dock-group">
           <button id="btn-vivarium-rain" type="button" title="Monsoon shower across the whole campus">
             Monsoon Rain: Off

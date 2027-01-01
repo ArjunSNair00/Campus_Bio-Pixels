@@ -7,6 +7,7 @@ export const shared = {
   hitCount: 0,
   recoilOffset: 0,
   fireCooldown: 0,
+  driving: false,
 };
 
 export const _perf = {
@@ -18,3 +19,7 @@ export const _perf = {
   restores: 0,
   windows: 0,
 };
+
+if (typeof window !== 'undefined') {
+  window.__campusState = { shared, _perf, dispose() { shared.camAnim = null; shared.driving = false; } };
+}

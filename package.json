@@ -4,10 +4,11 @@
   "description": "<img width=\"50%\" alt=\"finalll\" src=\"https://github.com/user-attachments/assets/d6c90824-a945-49fa-84e6-0978f0f7c5ce\" /><br><br>",
   "main": "AmbientAudio.js",
   "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1",
+    "test": "node scripts/check-undef.mjs",
     "dev": "vite",
     "build": "vite build",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "check": "node scripts/check-undef.mjs"
   },
   "repository": {
     "type": "git",

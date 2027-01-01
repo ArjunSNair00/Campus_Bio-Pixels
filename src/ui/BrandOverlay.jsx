@@ -6,11 +6,11 @@ export default function BrandOverlay() {
       <div id="top-left-overlay">
         <div className="ui-brand-row">
           <span className="ui-brand-logo">TinkerHub</span>
-          <span className="ui-brand-sub">CE Karunagappally · Campus 3D</span>
+          <span className="ui-brand-sub">CE Karunagappally � Campus 3D</span>
           <button id="btn-mode-toggle" type="button">Enter FPS</button>
         </div>
         <p id="mode-hint">
-          Drag to orbit · Scroll to zoom · Right-drag to pan · Wheel cycles weapons in FPS
+          Drag to orbit � Scroll to zoom � Right-drag to pan � Wheel cycles weapons in FPS
         </p>
         <div id="fps-stats" className="hidden">
           <span id="floor-name">Ground Level</span>
@@ -18,6 +18,14 @@ export default function BrandOverlay() {
           <span>Weapon: <b id="weapon-name">Bio-Scanner</b></span>
         </div>
       </div>
+      {/* Gun HUD: ammo pill bottom-center, fixed dot crosshair, hit marker */}
+      <div id="sr-hud" hidden>
+        <span id="sr-wn">Pistol</span>
+        <span id="sr-am">15 / 90</span>
+        <span id="sr-sc">Hits: 0</span>
+      </div>
+      <div id="sr-cross" hidden />
+      <div id="sr-mark" />
     </>
   );
 }

@@ -2,15 +2,39 @@
 // Extracted from the original single-file campus application.
 
 import { shared } from './state.js';
-import { campus, pondWater, streetLampLights, swampWater } from './world.js';
+import { streetLampLights, swampWater, campusContactAoMat } from './world.js';
+import { CAMPUS_Y, PUPPY, VIVARIUM, VIV_PIVOT, VIV_RADII, VIV_ROT, getTerrainHeight } from '../world/layout.js';
 import { camera, container, orbitControls, renderer, scene } from './renderer.js';
+import { injectDistanceFog } from './distanceFog.js';
 import { applyLighting, audioCtx, currentWeapon, ensureAudio, hemiLight, porticoFill, selectWeapon, soundMuted, sunLight, weaponRig } from './weapons.js';
 import { AmbientAudioEngine } from './audio/ambientAudio.js';
 import { isFPS, player, pointerLocked, setFPSMode, updateFPSCameraOrientation, getSupportHeight } from './fps.js';
 import { puppyProc } from './puppy/puppyProc.js';
-import { climate, rebuildEnvMap, skyUniforms } from './weatherSky.js';
+import { climate, rebuildEnvMap, skyClouds, skyUniforms } from './weatherSky.js';
+import { tod, updateTimeOfDay, computeTod, snapHour, setCycleMode, setPreset as setTodPreset } from './timeOfDay.js';
 import { matGlass } from './materials.js';
 import { grassUniforms, updateProceduralGrass } from './grass.js';
+import { worldWaterUniforms } from './openWorld.js';
+import { CEK_COMMON, cekUniforms, cekMat, cekShadowUniforms } from './cekShader.js';
+import { recycleHmrModule, registerHmrModule, readHmrKey, writeHmrKey, installHmrSaver, disposeObject3D } from './hmrState.js';
+
+// HMR: tear down the previous instance (listeners, ambience timer, scene
+// roots) before creating fresh vivarium geometry.
+recycleHmrModule('Vivarium');
+
+const _hmrListeners = [];
+function _hmrOn(target, type, fn, opts) {
+  target.addEventListener(type, fn, opts);
+  _hmrListeners.push([target, type, fn, opts]);
+  return fn;
+}
+function _hmrOffAll() {
+  for (let i = _hmrListeners.length - 1; i >= 0; i--) {
+    const [t, ty, fn, o] = _hmrListeners[i];
+    try { t.removeEventListener(ty, fn, o); } catch (err) {}
+  }
+  _hmrListeners.length = 0;
+}
 
 // =========================================================================
 // 14b. CLOUD FOREST VIVARIUM — GREEN SWAMP BIOME (west shore meadow)
@@ -24,6 +48,30 @@ import { grassUniforms, updateProceduralGrass } from './grass.js';
 // climate cycle are re-implemented here for this page's three.js r128
 // build, concentrated on the west shore of the Green Swamp.
 // =========================================================================
+
+  // Open-world relocation + clockwise rotation around the pool centre:
+  // vivarium geometry stays authored around the old swamp centre (32, 42).
+  // vivSpin pivots at the world pool centre; vivRoot cancels the pivot offset
+  // so all authored local coordinates still work unchanged.
+  const VIV_SHIFT = new THREE.Vector3(VIVARIUM.x - VIV_PIVOT.x, CAMPUS_Y, VIVARIUM.z - VIV_PIVOT.z);
+  const vivSpin = new THREE.Group();
+  vivSpin.name = 'VivariumSpin';
+  vivSpin.position.set(VIVARIUM.x, CAMPUS_Y, VIVARIUM.z);
+  vivSpin.rotation.y = VIV_ROT;
+  // Attach directly to the scene rather than the campus group: world.js is
+  // disposed and rebuilt on HMR, and if its dispose runs after this module the
+  // old campus (holding vivSpin) is destroyed while this module is not
+  // re-run in time — the whole biome vanishes. The puppy root already uses
+  // scene attachment for the same reason.
+  scene.add(vivSpin);
+  const vivRoot = new THREE.Group();
+  vivRoot.name = 'VivariumAnchor';
+  vivRoot.position.set(-VIV_PIVOT.x, 0, -VIV_PIVOT.z);
+  vivSpin.add(vivRoot);
+  swampWater.position.set(32, 0.08, 42);
+  swampWater.scale.set(23.8, 1, 14.45);
+  vivRoot.add(swampWater);
+
 export const vivariumUpdate = (() => {
   'use strict';
   const TAU = Math.PI * 2, GOLDEN = 2.399963229728653, DEG = Math.PI / 180;
@@ -943,7 +991,7 @@ export const vivariumUpdate = (() => {
     m.position.set(x, 0.028 + rnd() * 0.012, z);
     m.scale.set(size * rr(0.85, 1.3), size, 1);
     m.renderOrder = 1; m.receiveShadow = true;
-    campus.add(m);
+    vivRoot.add(m);
   }
 
   const accWood = new GeoAcc(), accRock = new GeoAcc(), accMoss = new GeoAcc(), accCap = new GeoAcc(), accStem = new GeoAcc();
@@ -973,12 +1021,12 @@ export const vivariumUpdate = (() => {
   }
 
   // ---- Cloud-forest canopy trees -----------------------------------------
-  const barkMat = new THREE.MeshStandardMaterial({ map: barkTex, roughness: 0.94, metalness: 0.0 });
-  const crownMats = [0x123a1b, 0x184a22, 0x1f5626].map(hex => new THREE.MeshStandardMaterial({ color: hex, roughness: 0.88, metalness: 0.0 }));
+  const barkMat = cekMat({ map: barkTex, color: new THREE.Color(0.62, 0.54, 0.44) });
+  const crownMats = [[0.030, 0.085, 0.032], [0.042, 0.115, 0.040], [0.060, 0.150, 0.050]].map(rgb => cekMat({ color: new THREE.Color(rgb[0], rgb[1], rgb[2]) }));
   const icoGeo = new THREE.IcosahedronGeometry(1, 1);
 
   function addCloudTree(x, z, o) {
-    const g = new THREE.Group(); g.position.set(x, 0, z); campus.add(g);
+    const g = new THREE.Group(); g.position.set(x, 0, z); vivRoot.add(g);
     const h = o.h, r0 = o.r0 || 0.46, R = o.R, lean = rr(-0.5, 0.5), leanZ = rr(-0.4, 0.4);
     // buttressed, gently leaning trunk in two tapered sections
     const seg1H = h * 0.52, seg2H = h * 0.52;
@@ -1067,7 +1115,7 @@ export const vivariumUpdate = (() => {
 
   // Slender understory tree / banana-like plant for the mid tier.
   function addUnderstory(x, z, h, nLeaves, leafLen, leafWid, colDeep, colLight) {
-    const g = new THREE.Group(); g.position.set(x, 0, z); campus.add(g);
+    const g = new THREE.Group(); g.position.set(x, 0, z); vivRoot.add(g);
     const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.12, h, 6), barkMat);
     stem.position.y = h / 2; stem.rotation.z = rr(-0.08, 0.08); stem.castShadow = true; g.add(stem);
     for (let i = 0; i < nLeaves; i++) {
@@ -1160,6 +1208,9 @@ export const vivariumUpdate = (() => {
 
   // 5. Fallen mossy log on the bank, reaching into the shallows (hero prop).
   const LOG_A = [5.0, 43.3], LOG_B = [9.7, 45.2], LOG_R = 0.4;
+  // Precomputed log-axis frame (constant): reused by frogs & woodlice per frame.
+  const _LD = Math.hypot(LOG_B[0] - LOG_A[0], LOG_B[1] - LOG_A[1]);
+  const _LUX = (LOG_B[0] - LOG_A[0]) / _LD, _LUZ = (LOG_B[1] - LOG_A[1]) / _LD;
   (function buildLog() {
     const steps = 4, woodDark = mix3(C(0x3a281a), C(0x543a24), rnd()), woodLite = C(0x6a4a2c);
     for (let i = 0; i < steps; i++) {
@@ -1188,7 +1239,7 @@ export const vivariumUpdate = (() => {
     addFern(7.9, 44.7, 0.55, 5, 0.62);
     addOrchid(8.5, 43.9, 0.8);
     const log = accWood.mesh(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.92, metalness: 0 }), 'vivFallenLog');
-    campus.add(log);
+    vivRoot.add(log);
   })();
 
   // 5b. Register the fallen log as a pickable microhabitat.
@@ -1261,14 +1312,14 @@ export const vivariumUpdate = (() => {
   const broadMesh = finalizePlot(plotBroad, broadFoliage, { name: 'vivBroadleaf', castShadow: false });
   const strapMesh = finalizePlot(plotStrap, strapFoliage, { name: 'vivFernsStrap', castShadow: false });
   const canopyMesh = finalizePlot(plotCanopy, canopyFoliage, { name: 'vivCanopy', castShadow: false });
-  campus.add(broadMesh, strapMesh, canopyMesh);
+  vivRoot.add(broadMesh, strapMesh, canopyMesh);
 
   // 10. Props: log & rocks (lit standard, vertex-coloured), moss, fungi.
   const propMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9, metalness: 0.0 });
-  const rocksMesh = accRock.mesh(propMat, 'vivRocks'); campus.add(rocksMesh);
-  const mossMesh = accMoss.mesh(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.96, metalness: 0.0 }), 'vivMoss'); campus.add(mossMesh);
-  const capMesh = accCap.mesh(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.5, metalness: 0.0 }), 'vivFungiCaps'); campus.add(capMesh);
-  const stemMesh = accStem.mesh(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.8, metalness: 0.0 }), 'vivFungiStems'); campus.add(stemMesh);
+  const rocksMesh = accRock.mesh(propMat, 'vivRocks'); vivRoot.add(rocksMesh);
+  const mossMesh = accMoss.mesh(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.96, metalness: 0.0 }), 'vivMoss'); vivRoot.add(mossMesh);
+  const capMesh = accCap.mesh(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.5, metalness: 0.0 }), 'vivFungiCaps'); vivRoot.add(capMesh);
+  const stemMesh = accStem.mesh(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.8, metalness: 0.0 }), 'vivFungiStems'); vivRoot.add(stemMesh);
 
   // -----------------------------------------------------------------------
   // Pool water: animated cloud-forest swamp shader (replaces matWater on the
@@ -1279,8 +1330,8 @@ export const vivariumUpdate = (() => {
     uTime: { value: 0 }, uRain: { value: 0 }, uDay: { value: 1 }, uAmbient: { value: 1 },
     uSunDir: { value: new THREE.Vector3(0.5, 0.6, 0.3) },
     uSunColor: { value: new THREE.Color(0xfff3d6) },
-    uTop: { value: new THREE.Color(0x1d4ed8) }, uHorizon: { value: new THREE.Color(0x93c5fd) },
-    uDeep: { value: new THREE.Color(0x041c17) }, uShallow: { value: new THREE.Color(0x16483a) }
+    uTop: { value: new THREE.Color(0x1d4ed8).convertSRGBToLinear() }, uHorizon: { value: new THREE.Color(0x93c5fd).convertSRGBToLinear() },
+    uDeep: { value: new THREE.Color(0x041c17).convertSRGBToLinear() }, uShallow: { value: new THREE.Color(0x16483a).convertSRGBToLinear() }
   };
   const waterVert = [
     'varying vec3 vWorld;',
@@ -1288,6 +1339,7 @@ export const vivariumUpdate = (() => {
   ].join('\n');
   const waterFrag = [
     'precision highp float;',
+    CEK_COMMON,
     'uniform float uTime, uRain, uDay, uAmbient, uCanopy;',
     'uniform vec3 uSunDir, uSunColor, uTop, uHorizon, uDeep, uShallow;',
     'uniform vec2 uCenter, uRadii;',
@@ -1322,51 +1374,60 @@ export const vivariumUpdate = (() => {
     '  vec3 N = normalize(vec3(-sl.x, 1.0, -sl.y));',
     '  vec2 e = vec2((p.x - uCenter.x) / uRadii.x, (p.y - uCenter.y) / uRadii.y);',
     '  float er = length(e);',
-    '  vec3 R = reflect(-V, N);',
-    '  vec3 sky = mix(uHorizon, uTop, pow(clamp(R.y, 0.0, 1.0), 0.52)) * 0.78;',
-    // canopy shade reflecting on the western half of the swamp
-    '  float leafShade = smoothstep(0.15, 0.95, (13.0 - p.x) / 12.0) * (0.55 + 0.45 * sin(p.x * 0.8 + p.y * 0.6 + sin(p.y * 1.7) * 1.3)) * uCanopy;',
-    '  vec3 canopyRefl = mix(vec3(0.09, 0.22, 0.11), vec3(0.03, 0.10, 0.07), 0.5 + 0.5 * sin(p.y * 1.3 + t * 0.2)) * (0.35 + 0.65 * uAmbient);',
-    '  sky = mix(sky, canopyRefl, clamp(leafShade, 0.0, 1.0) * 0.52);',
-    '  float fres = 0.03 + 0.78 * pow(1.0 - max(dot(N, V), 0.0), 4.6);',
+    '  vec3 R = reflect(-V, N); R.y = abs(R.y);',
+    // Real cek sky reflection (skyAt reads the baked Rayleigh/Mie LUT), so the
+    // pool tracks noon blue / golden amber / night navy exactly like the terrain.
+    '  vec3 refl = skyAt(R);',
+    // canopy shade reflecting on the north bank (rotated grove)
+    '  float leafShade = smoothstep(0.15, 0.95, ((uCenter.y - 19.0) - p.y) / 12.0) * (0.55 + 0.45 * sin(p.x * 0.8 + p.y * 0.6 + sin(p.y * 1.7) * 1.3)) * uCanopy;',
+    '  vec3 canopyRefl = vec3(0.03, 0.075, 0.038) * (0.35 + 0.65 * uAmbient) * (1.0 - 0.55 * uCekNight);',
+    '  refl = mix(refl, canopyRefl, clamp(leafShade, 0.0, 1.0) * 0.55);',
+    '  float fres = 0.04 + 0.86 * pow(1.0 - max(dot(N, V), 0.0), 4.4);',
     '  float deepMix = smoothstep(0.10, 0.86, 1.0 - er);',
-    '  vec3 body = mix(uShallow, uDeep, deepMix);',
-    '  body *= (0.36 + 0.52 * uAmbient);',
+    '  float sunLum = dot(uCekSunCol, vec3(0.2126, 0.7152, 0.0722));',
+    '  float sunUp = clamp(uCekSunDir.y, 0.0, 1.0);',
+    '  float lightK = clamp(sunLum * 0.19, 0.0, 1.0) * (1.0 - 0.72 * uCekNight);',
+    // cek pool body: dark teal water lit by sun (absorbs to deep over the bed)
+    '  vec3 body = mix(uShallow, uDeep, deepMix) * (0.30 + 0.95 * lightK);',
+    '  body += vec3(0.006, 0.03, 0.035) * uCekSunCol * 0.06 * (1.0 - deepMix);',
     '  float caust = pow(abs(sin(p.x * 1.35 + t * 0.7 + sin(p.y * 1.15 - t * 0.5) * 1.5) * sin(p.y * 1.45 - t * 0.6 + sin(p.x * 0.95 + t * 0.4) * 1.4)), 6.0);',
-    '  body += uShallow * caust * 0.20 * uDay * (1.0 - deepMix * 0.6);',
-    '  vec3 col = mix(body, sky, clamp(fres * 0.86 + 0.04, 0.0, 0.82));',
-    '  vec3 L = normalize(uSunDir);',
+    '  body += uShallow * caust * 0.85 * uDay * (1.0 - deepMix * 0.6);',
+    '  vec3 col = mix(body, refl, clamp(fres, 0.0, 0.94));',
+    '  vec3 L = normalize(uCekSunDir);',
     '  float sd = max(dot(R, L), 0.0);',
-    '  col += uSunColor * (pow(sd, 240.0) * 2.4 + pow(sd, 42.0) * 0.24) * uDay;',
+    '  col += uCekSunCol * (pow(sd, 320.0) * 5.0 + pow(sd, 36.0) * 0.35) * sunUp * (1.0 - uCekOvercast * 0.6) * 0.55;',
     '  col += vec3(0.80, 0.90, 0.96) * rp.z * uRain * 0.30 * (0.35 + 0.65 * uDay);',
+    // Night shimmer: faint cool moon/sky gradient riding the slow ripples so
+    // the pool reads as water after dark instead of a flat teal ellipse.
+    '  float ripA = 0.5 + 0.5 * sin(p.x * 1.15 + p.y * 0.55 + t * 0.55 + sin(p.y * 0.9 - t * 0.35) * 1.4);',
+    '  float ripB = 0.5 + 0.5 * sin(p.y * 1.7 - p.x * 0.6 - t * 0.4 + sin(p.x * 0.7 + t * 0.3) * 1.2);',
+    '  float nightSheen = smoothstep(0.25, 0.95, ripA * 0.65 + ripB * 0.35) * uCekNight * (1.0 - clamp(fres, 0.0, 0.94));',
+    '  col += vec3(0.010, 0.022, 0.040) * nightSheen + vec3(0.006, 0.012, 0.022) * ripB * uCekNight;',
     '  float rim = smoothstep(0.955, 1.0, er);',
-    '  col = mix(col, uShallow * (0.28 + 0.42 * uDay), rim * 0.45);',
-    '  gl_FragColor = vec4(col, 1.0);',
+    '  col = mix(col, uShallow * (0.10 + 0.55 * lightK), rim * 0.55);',
+    '  gl_FragColor = vec4(cekFinish(cekFog(col, vWorld)), 1.0);',
     '}'
   ].join('\n');
   function makeWaterMaterial(cx, cz, rx, rz, canopy) {
     return new THREE.ShaderMaterial({
-      uniforms: Object.assign({}, waterUniforms, {
+      uniforms: Object.assign({}, cekUniforms, waterUniforms, {
         uCenter: { value: new THREE.Vector2(cx, cz) },
         uRadii: { value: new THREE.Vector2(rx, rz) },
         uCanopy: { value: canopy }
       }),
       vertexShader: waterVert,
-      fragmentShader: waterFrag
+      fragmentShader: waterFrag,
+      toneMapped: false
     });
   }
-  const vivWater = makeWaterMaterial(32, 42, 23.8, 14.45, 1.0);
+  const vivWater = makeWaterMaterial(VIVARIUM.x, VIVARIUM.z, VIV_RADII.x, VIV_RADII.z, 1.0);
   swampWater.material = vivWater;
   swampWater.receiveShadow = false;
-  // The lily pond shares the same wave/sky shader with its own basin bounds.
-  const vivPond = makeWaterMaterial(-48, 44, 9.775, 7.225, 0.0);
-  pondWater.material = vivPond;
-  pondWater.receiveShadow = false;
 
   // -----------------------------------------------------------------------
   // Wildlife: morpho butterflies, dart frogs, woodlice & leaf-cutter ants
   // -----------------------------------------------------------------------
-  const vivGroup = new THREE.Group(); vivGroup.name = 'CloudForestVivarium'; campus.add(vivGroup);
+  const vivGroup = new THREE.Group(); vivGroup.name = 'CloudForestVivarium'; vivRoot.add(vivGroup);
 
   // Merges primitive parts by material into a single smooth-shaded mesh so
   // hundreds of small creature parts cost only a few draw calls.
@@ -1478,7 +1539,7 @@ export const vivariumUpdate = (() => {
           } else m.timer = rr(2.2, 5.2);
         }
         // wander heading, gently pulled back toward its home clearing
-        const dxc = m.center[0] - p.x, dzc = m.center[1] - p.z, far = Math.hypot(dxc, dzc) > m.rad;
+        const dxc = m.center[0] - p.x, dzc = m.center[1] - p.z, far = (dxc * dxc + dzc * dzc) > m.rad * m.rad;
         const toC = Math.atan2(dxc, dzc);
         const dyaw = Math.atan2(Math.sin(toC - m.yaw), Math.cos(toC - m.yaw));
         m.yaw += dyaw * Math.min(1, dt * (far ? 1.9 : 0.35)) + Math.sin(time * 0.9 + m.seed) * dt * 1.1 + Math.sin(time * 2.3 + m.seed * 2.7) * dt * 0.4;
@@ -1615,8 +1676,8 @@ export const vivariumUpdate = (() => {
   makeFrog(3.4, 45.6, 0.03, 1, 0.86, 0.9);
 
   function updateFrogs(dt, time, night, rain) {
-    const LA = [LOG_A[0], LOG_A[1]], LB = [LOG_B[0], LOG_B[1]];
-    const ld = Math.hypot(LB[0] - LA[0], LB[1] - LA[1]), lux = (LB[0] - LA[0]) / ld, luz = (LB[1] - LA[1]) / ld;
+    const LA = LOG_A, LB = LOG_B;
+    const ld = _LD, lux = _LUX, luz = _LUZ;
     for (const f of frogs) {
       const pulse = 1 + 0.24 * Math.sin(time * (5.2 + (f.kind ? 0.6 : 0)) + f.breath);
       f.throat.scale.set(0.085 * pulse, 0.06 * pulse, 0.07 * pulse);
@@ -1709,22 +1770,24 @@ export const vivariumUpdate = (() => {
   // food cache at the trail: fallen fig-like fruit + leaf fragments
   (function foodCache() {
     const fruit = new THREE.Mesh(new THREE.SphereGeometry(0.16, 10, 8), new THREE.MeshStandardMaterial({ color: 0xb44a2a, roughness: 0.55 }));
-    fruit.scale.set(1.2, 0.78, 1.1); fruit.position.set(7.55, 0.1, 42.15); fruit.rotation.y = 0.5; fruit.castShadow = true; campus.add(fruit);
+    fruit.scale.set(1.2, 0.78, 1.1); fruit.position.set(7.55, 0.1, 42.15); fruit.rotation.y = 0.5; fruit.castShadow = true; vivRoot.add(fruit);
     const cut = new THREE.Mesh(new THREE.CircleGeometry(0.1, 12), new THREE.MeshStandardMaterial({ color: 0xf0c66a, roughness: 0.6, side: THREE.DoubleSide }));
-    cut.rotation.x = -Math.PI / 2; cut.position.set(7.55, 0.225, 42.15); campus.add(cut);
+    cut.rotation.x = -Math.PI / 2; cut.position.set(7.55, 0.225, 42.15); vivRoot.add(cut);
     const frag = new GeoAcc();
     for (let i = 0; i < 14; i++) {
       const a = rr(0, TAU), r = rr(0.16, 0.55), lx = 7.55 + Math.cos(a) * r, lz = 42.15 + Math.sin(a) * r;
       frag.add(sphLo, C(pick([0x5b8a2e, 0x8a7a2c, 0x6a5a24, 0x4a7a2c])), xform(lx, 0.06, lz, 0, rr(0, TAU), 0, rr(0.05, 0.09), 0.008, rr(0.035, 0.06)));
     }
-    campus.add(frag.mesh(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.8 }), 'vivLeafLitterBits'));
+    vivRoot.add(frag.mesh(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.8 }), 'vivLeafLitterBits'));
   })();
 
+  // Scratch vectors — getPointAt/getTangentAt accept an optional out target.
+  const _antP = new THREE.Vector3(), _antTg = new THREE.Vector3();
   function updateAnts(dt, time, night, rain) {
     const slow = Math.max(0.18, 1 - rain * 0.55) * Math.max(0.35, 1 - night * 0.6);
     for (const a of ants) {
       a.u = (a.u + a.speed * slow * dt) % 1;
-      const p = antTrail.getPointAt(a.u), tg = antTrail.getTangentAt(a.u);
+      const p = antTrail.getPointAt(a.u, _antP), tg = antTrail.getTangentAt(a.u, _antTg);
       const nx = -tg.z, nz = tg.x, wob = Math.sin(time * 3.2 + a.seed) * 0.035;
       a.g.position.set(p.x + nx * (a.lane + wob), 0.045 + Math.abs(Math.sin(time * 6 + a.seed)) * 0.006, p.z + nz * (a.lane + wob));
       a.g.rotation.y = Math.atan2(tg.x, tg.z);
@@ -1753,8 +1816,8 @@ export const vivariumUpdate = (() => {
     registerMover('woodlouse', () => _moverPos.set(wl.g.position.x, wl.g.position.y + 0.03, wl.g.position.z), { radius: 0.17, viewSize: 0.72 });
   }
   function updateWoodlice(dt, time, night, rain) {
-    const LA = [LOG_A[0], LOG_A[1]], LB = [LOG_B[0], LOG_B[1]];
-    const ld = Math.hypot(LB[0] - LA[0], LB[1] - LA[1]), lux = (LB[0] - LA[0]) / ld, luz = (LB[1] - LA[1]) / ld, lnx = -luz, lnz = lux;
+    const LA = LOG_A, LB = LOG_B;
+    const ld = _LD, lux = _LUX, luz = _LUZ, lnx = -luz, lnz = lux;
     const slow = Math.max(0.15, 1 - rain * 0.5) * Math.max(0.35, 1 - night * 0.5);
     for (const w of woodlice) {
       w.t += w.dir * w.speed * slow * dt;
@@ -1776,16 +1839,18 @@ export const vivariumUpdate = (() => {
   // The Draco-compressed export and decoder are external files under assets/.
   // Only the real rig is shown normally; a dark-coated, cream-bibbed low-poly
   // pup is kept strictly as an emergency fallback if the GLB cannot be loaded.
-  const PUPPY_SCALE = 1.32;
-  const PUPPY_HOME = { x: 23.2, z: -23.35 }; // red-circled lawn: north verge of the branch road, below the Bamboo Grove
+  const PUPPY_SCALE = 1.0;
+  const PUPPY_HOME = { x: PUPPY.x, z: PUPPY.z }; // grass strip beside the volleyball court
+  // Short patrol loop on the lawn between the A/B-block road and the court.
   const PUPPY_WAYPOINTS = [
-    [23.2, -23.35], [21.4, -22.55], [19.7, -23.2], [20.8, -24.15], [23.0, -24.4], [25.3, -23.7], [25.9, -22.6], [24.6, -22.35]
+    [PUPPY.x + 1.4, PUPPY.z - 1.8], [PUPPY.x + 3.6, PUPPY.z - 0.8], [PUPPY.x + 2.8, PUPPY.z + 1.6],
+    [PUPPY.x + 0.4, PUPPY.z + 2.4], [PUPPY.x - 2.0, PUPPY.z + 1.0], [PUPPY.x - 0.6, PUPPY.z - 2.2]
   ];
 
   const puppyRoot = new THREE.Group();
   puppyRoot.name = 'CampusPuppy';
   puppyRoot.scale.setScalar(PUPPY_SCALE);
-  puppyRoot.position.set(PUPPY_HOME.x, 0.02, PUPPY_HOME.z);
+  puppyRoot.position.set(PUPPY_HOME.x, getTerrainHeight(PUPPY_HOME.x, PUPPY_HOME.z) + 0.02, PUPPY_HOME.z);
   puppyRoot.visible = false; // revealed when the real rig is decoded (or the emergency fallback is needed)
   scene.add(puppyRoot);
 
@@ -1874,10 +1939,20 @@ export const vivariumUpdate = (() => {
 
   // Real Blender-authored Bark clip: jaw, lower lip, tongue, teeth, cavity, head & tail.
   const PUPPY_BARK_SECONDS = 2.58;
+  let puppyBarkMissingWarned = false;
   function puppyStartBarkClip() {
-    if (!puppyMixer || !puppyActions.Bark) return false;
+    if (!puppyMixer || !puppyActions.Bark) {
+      if (puppyMixer && !puppyBarkMissingWarned) {
+        puppyBarkMissingWarned = true;
+        console.warn('[CampusPuppy] Bark clip missing from puppy.glb; available clips:', Object.keys(puppyActions));
+      }
+      return false;
+    }
+    if (puppy.clip === 'Bark' && puppy.barkLeft > PUPPY_BARK_SECONDS - 0.15) {
+      return true;
+    }
     if (puppy.clip === 'Bark' && puppyActions.Bark.isRunning()) {
-      puppyActions.Bark.reset().play(); // restart in sync with the re-triggered call audio
+      puppyActions.Bark.reset().setEffectiveTimeScale(1).setEffectiveWeight(1).play();
     } else {
       puppyPlay('Bark', 0.08);
     }
@@ -1922,7 +1997,7 @@ export const vivariumUpdate = (() => {
   // because the audio UI can initialize before the later climate declarations.
   function puppyEngineTime() {
     try {
-      const h = cycle.on ? cycle.time : (activePreset === 'golden' ? 17.2 : activePreset === 'overcast' ? 13.5 : activePreset === 'night' ? 22.5 : 9.0);
+      const h = tod.hour;
       return ((h % 24) + 24) % 24;
     } catch (err) { return 9.0; }
   }
@@ -1951,11 +2026,12 @@ export const vivariumUpdate = (() => {
       puppySoundEngine.setWeather(puppySoundTarget, 2.0);
       if (audioCtx && !audioCtx.__campusAmbientWatched) {
         audioCtx.__campusAmbientWatched = true;
-        audioCtx.addEventListener('statechange', () => {
+        _hmrOn(audioCtx, 'statechange', () => {
           if (audioCtx.state === 'running' && puppyAudioEnabled) puppyUpdateAmbientAudio();
         });
       }
     } catch (err) {
+      console.warn('[Campus] AmbientAudioEngine construction failed:', err);
       puppySoundEngine = null;
     }
     return puppySoundEngine;
@@ -2051,9 +2127,21 @@ export const vivariumUpdate = (() => {
       // context is actually running before calling start(): start() awaits
       // ctx.resume(), and parking it while suspended used to wedge the startup
       // flag until some unrelated action (like a scanner beep) resumed audio.
-      if (!ctx || ctx.state !== 'running') return;
+      if (!ctx) {
+        console.warn('[Campus] No AudioContext available for ambience');
+        return;
+      }
+      if (ctx.state !== 'running') {
+        // Context is suspended — retry once it resumes (user gesture required).
+        _hmrOn(ctx, 'statechange', () => {
+          if (ctx.state === 'running' && puppyAudioEnabled && !eng.timer && !muted) puppyUpdateAmbientAudio();
+        }, { once: true });
+        return;
+      }
       puppySoundStarting = true;
-      Promise.resolve(eng.start()).catch(() => {}).finally(() => {
+      Promise.resolve(eng.start()).catch(err => {
+        console.warn('[Campus] AmbientAudioEngine start failed:', err);
+      }).finally(() => {
         puppySoundStarting = false;
         if (!eng.timer && puppyAudioEnabled && !document.hidden) puppyUpdateAmbientAudio();
       });
@@ -2106,7 +2194,9 @@ export const vivariumUpdate = (() => {
     puppyLastDogAt = now;
     puppyDogAudio.volume = 0.62 * puppyAudioLevel;
     try { puppyDogAudio.currentTime = 0; } catch (err) {}
-    puppyDogAudio.play().catch(() => {});
+    puppyDogAudio.play().catch(err => {
+      console.warn('[Campus] Puppy dog-call play failed:', err);
+    });
     if (puppyProc) puppyProc.bark();
     return true;
   }
@@ -2125,17 +2215,17 @@ export const vivariumUpdate = (() => {
       b.setAttribute('aria-label', 'Field theme is ' + (puppyFieldLight ? 'light' : 'dark') + '; activate to switch');
       b.classList.toggle('btn-active', puppyFieldLight);
     });
-    if (persist) { try { localStorage.setItem('campusFieldTheme.v1', puppyFieldLight ? 'light' : 'dark'); } catch (err) {} }
+    if (persist) { try { localStorage.setItem('campusFieldTheme.v1', puppyFieldLight ? 'light' : 'dark'); } catch (err) {} try { writeHmrKey('campus.hmr.fieldTheme', puppyFieldLight ? 'light' : 'dark'); } catch (err) {} }
     return puppyFieldLight;
   }
 
   function puppyInitFieldTheme() {
     let light = false;
-    try { light = localStorage.getItem('campusFieldTheme.v1') === 'light'; } catch (err) {}
+    try { const s = readHmrKey('campus.hmr.fieldTheme'); light = (s == null ? window.localStorage.getItem('campusFieldTheme.v1') : s) === 'light'; } catch (err) { try { light = window.localStorage.getItem('campusFieldTheme.v1') === 'light'; } catch (err2) {} }
     puppySetFieldTheme(light, false);
     ['btn-field-theme', 'pl-theme-toggle'].forEach(id => {
       const b = document.getElementById(id);
-      if (b) b.addEventListener('click', () => puppySetFieldTheme(!puppyFieldLight, true));
+      if (b) _hmrOn(b, 'click', () => puppySetFieldTheme(!puppyFieldLight, true));
     });
   }
 
@@ -2146,22 +2236,22 @@ export const vivariumUpdate = (() => {
 
   function puppyInitSoundscape() {
     const main = document.getElementById('btn-nature-sound');
-    if (main) main.addEventListener('click', () => puppySetAudioEnabled(!puppyAudioEnabled));
+    if (main) _hmrOn(main, 'click', () => puppySetAudioEnabled(!puppyAudioEnabled));
     const lab = document.getElementById('pl-sound-toggle');
-    if (lab) lab.addEventListener('click', () => puppySetAudioEnabled(!puppyAudioEnabled));
+    if (lab) _hmrOn(lab, 'click', () => puppySetAudioEnabled(!puppyAudioEnabled));
     const pup = document.getElementById('pl-pup-audio');
-    if (pup) pup.addEventListener('click', () => {
+    if (pup) _hmrOn(pup, 'click', () => {
       if (puppyPlayDogCall(true)) puppyLabToast('Dog call · sourced field recording, not this pup’s voice');
     });
     const volume = document.getElementById('pl-audio-volume');
-    if (volume) volume.addEventListener('input', () => {
+    if (volume) _hmrOn(volume, 'input', () => {
       puppyAudioLevel = Math.max(0, Math.min(1, Number(volume.value) || 0));
       if (puppyDogAudio) puppyDogAudio.volume = 0.62 * puppyAudioLevel;
       puppySoundLastVol = -1;
       puppyUpdateAmbientAudio();
     });
-    document.querySelectorAll('.loc-btn').forEach(b => b.addEventListener('click', () => setTimeout(puppyUpdateAmbientAudio, 0)));
-    document.addEventListener('visibilitychange', () => {
+    document.querySelectorAll('.loc-btn').forEach(b => _hmrOn(b, 'click', () => setTimeout(puppyUpdateAmbientAudio, 0)));
+    _hmrOn(document, 'visibilitychange', () => {
       if (document.hidden && puppyDogAudio && !puppyDogAudio.paused) puppyDogAudio.pause();
       puppySoundLastVol = -1;
       puppyUpdateAmbientAudio();
@@ -2180,13 +2270,13 @@ export const vivariumUpdate = (() => {
       }
       puppyUpdateAmbientAudio();
     };
-    ['pointerdown', 'pointerup', 'keydown', 'click', 'touchstart'].forEach(ev => window.addEventListener(ev, puppyUnlockAmbientAudio, { capture: true, passive: true }));
+    ['pointerdown', 'pointerup', 'keydown', 'click', 'touchstart'].forEach(ev => _hmrOn(window, ev, puppyUnlockAmbientAudio, { capture: true, passive: true }));
     // If another feature (scanner beep, weapon, dog call) resumes the context,
     // the state change itself starts the ambience too.
     const puppyWatchAudioCtx = () => {
       if (!audioCtx || audioCtx.__campusAmbientWatched) return;
       audioCtx.__campusAmbientWatched = true;
-      audioCtx.addEventListener('statechange', () => {
+      _hmrOn(audioCtx, 'statechange', () => {
         if (audioCtx.state === 'running' && puppyAudioEnabled) puppyUpdateAmbientAudio();
       });
     };
@@ -2245,8 +2335,12 @@ export const vivariumUpdate = (() => {
     }
   }
 
+  // Throttle the ambient-audio tick from 60 Hz to ~4 Hz — its climate sync
+  // is already 0.2 s-throttled internally and audio ramps are seconds-scale.
+  let _ambAcc = 0;
   function updatePuppy(dt, time) {
-    puppyUpdateAmbientAudio();
+    _ambAcc += dt;
+    if (_ambAcc >= 0.25) { _ambAcc = 0; puppyUpdateAmbientAudio(); }
     const step = dt > 0.1 ? 0.1 : dt; // don't teleport after tab switches
     if (puppy.barkLeft > 0) {
       puppy.barkLeft -= step;
@@ -2263,7 +2357,7 @@ export const vivariumUpdate = (() => {
     if (puppyLabOpen) {
       // Isolated Puppy Lab: stay planted on the pedestal while the viewer orbits.
       puppy.state = 'lab';
-      puppyRoot.position.y = 0.02;
+      puppyRoot.position.y = 0;
       puppyRoot.rotation.y = puppy.heading;
       if (puppyFallbackShown) {
         const happy = puppy.clip === 'Happy';
@@ -2334,8 +2428,15 @@ export const vivariumUpdate = (() => {
     // verandas and slopes instead of hovering/sinking (fixed y = 0.02
     // caused feet to float above uneven ground). uRootY in grass.js is 0.02,
     // so keep that root offset above the sampled ground height.
-    const ground = getSupportHeight(puppyRoot.position.x, puppyRoot.position.z, puppyRoot.position.y);
-    puppyRoot.position.y = ground.y + 0.02;
+    // Re-sample support height only when the puppy moved (>0.25 m) or 150 ms
+    // passed — the puppy walks ≤ ~2 m/s, so per-frame fbm2 resolution is invisible.
+    const _gsMove = puppy._gsX === undefined ? 99 : Math.hypot(puppyRoot.position.x - puppy._gsX, puppyRoot.position.z - puppy._gsZ);
+    if (_gsMove > 0.25 || !puppy._gsAt || time - puppy._gsAt > 0.15) {
+      const ground = getSupportHeight(puppyRoot.position.x, puppyRoot.position.z, puppyRoot.position.y);
+      puppy._gsY = ground.y;
+      puppy._gsX = puppyRoot.position.x; puppy._gsZ = puppyRoot.position.z; puppy._gsAt = time;
+    }
+    puppyRoot.position.y = puppy._gsY;
     puppyRoot.rotation.y = puppy.heading;
 
     if (puppyFallbackShown) {
@@ -2743,7 +2844,7 @@ export const vivariumUpdate = (() => {
     puppyLabSyncResponsive();
     puppy.state = 'lab';
     puppy.heading = -Math.PI / 2; // face +Z so the front view sees his face
-    puppyRoot.position.y = 0.02;
+    puppyRoot.position.y = 0;
     puppyRoot.rotation.y = puppy.heading;
     puppyPlay(puppyLab.clip || 'Idle', 0.18);
     orbitControls.minDistance = 0.72; orbitControls.maxDistance = 4.6; orbitControls.enablePan = false;
@@ -2785,7 +2886,7 @@ export const vivariumUpdate = (() => {
     puppyLabDomReady = true;
     puppyInitFieldTheme();
     puppyInitSoundscape();
-    window.addEventListener('resize', puppyLabSyncResponsive);
+    _hmrOn(window, 'resize', puppyLabSyncResponsive);
     try {
       const raw = localStorage.getItem('campusPuppyLab.v1');
       if (raw) {
@@ -2801,24 +2902,24 @@ export const vivariumUpdate = (() => {
       if (typeof showToast === 'function') showToast('PUPPY LAB · model is still loading', 'warn');
     };
     const labBtn = document.getElementById('spec-lab-btn');
-    if (labBtn) labBtn.addEventListener('click', e => { e.preventDefault(); tryOpenLab(); });
+    if (labBtn) _hmrOn(labBtn, 'click', e => { e.preventDefault(); tryOpenLab(); });
     const photo = document.getElementById('spec-photo');
     if (photo) {
-      photo.addEventListener('click', e => { e.preventDefault(); tryOpenLab(); });
-      photo.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); tryOpenLab(); } });
+      _hmrOn(photo, 'click', e => { e.preventDefault(); tryOpenLab(); });
+      _hmrOn(photo, 'keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); tryOpenLab(); } });
     }
     const labEl = document.getElementById('puppy-lab');
     if (labEl) {
-      const closeBtn = document.getElementById('pl-close'); if (closeBtn) closeBtn.addEventListener('click', () => puppyCloseLab());
-      labEl.querySelectorAll('.pl-mobile-tab').forEach(b => b.addEventListener('click', () => {
+      const closeBtn = document.getElementById('pl-close'); if (closeBtn) _hmrOn(closeBtn, 'click', () => puppyCloseLab());
+      labEl.querySelectorAll('.pl-mobile-tab').forEach(b => _hmrOn(b, 'click', () => {
         const profile = b.dataset.plTab === 'profile';
         labEl.classList.toggle('pl-mobile-profile', profile);
         labEl.classList.toggle('pl-mobile-details', !profile);
         labEl.querySelectorAll('.pl-mobile-tab').forEach(t => t.classList.toggle('btn-active', t.dataset.plTab === b.dataset.plTab));
       }));
-      labEl.querySelectorAll('.pl-view-btn').forEach(b => b.addEventListener('click', () => puppySetLabView(b.dataset.plView)));
-      labEl.querySelectorAll('.pl-clip-btn').forEach(b => b.addEventListener('click', () => puppySetLabClip(b.dataset.plClip)));
-      const spinBtn = document.getElementById('pl-spin-btn'); if (spinBtn) spinBtn.addEventListener('click', () => puppySetLabSpin(!puppyLab.spin));
+      labEl.querySelectorAll('.pl-view-btn').forEach(b => _hmrOn(b, 'click', () => puppySetLabView(b.dataset.plView)));
+      labEl.querySelectorAll('.pl-clip-btn').forEach(b => _hmrOn(b, 'click', () => puppySetLabClip(b.dataset.plClip)));
+      const spinBtn = document.getElementById('pl-spin-btn'); if (spinBtn) _hmrOn(spinBtn, 'click', () => puppySetLabSpin(!puppyLab.spin));
       const updateBtn = document.getElementById('pl-update');
       const doUpdate = () => {
         const ai = document.getElementById('pl-age'), wi = document.getElementById('pl-weight');
@@ -2827,16 +2928,16 @@ export const vivariumUpdate = (() => {
           if (ok && puppyLab.age != null && puppyLab.weight != null) puppyLabToast('Twin updated · growth estimate recalculated');
         }
       };
-      if (updateBtn) updateBtn.addEventListener('click', doUpdate);
+      if (updateBtn) _hmrOn(updateBtn, 'click', doUpdate);
       ['pl-age', 'pl-weight'].forEach(id => {
         const inp = document.getElementById(id);
-        if (inp) inp.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); doUpdate(); } });
+        if (inp) _hmrOn(inp, 'keydown', e => { if (e.key === 'Enter') { e.preventDefault(); doUpdate(); } });
       });
     }
   }
 
   // Escape closes the lab before the dossier/scanner Escape handler sees it.
-  window.addEventListener('keydown', e => {
+  _hmrOn(window, 'keydown', e => {
     if (puppyLabOpen && (e.code === 'Escape' || e.key === 'Escape')) {
       e.preventDefault(); e.stopImmediatePropagation();
       puppyCloseLab();
@@ -2884,7 +2985,7 @@ export const vivariumUpdate = (() => {
 
   // Puppy assets are external files, so start loading as soon as the DOM is parsed.
   if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', () => { puppyInitLabDom(); setTimeout(startPuppyGlbLoad, 60); }, { once: true });
+    _hmrOn(document, 'DOMContentLoaded', () => { puppyInitLabDom(); setTimeout(startPuppyGlbLoad, 60); }, { once: true });
   } else {
     puppyInitLabDom();
     setTimeout(startPuppyGlbLoad, 60);
@@ -3130,11 +3231,13 @@ export const vivariumUpdate = (() => {
         l.z += Math.cos(l.t * 1.05 + l.seed) * 0.5 * dt;
         l.y -= l.vy * (1 - 0.25 * Math.abs(sway)) * dt;
         l.rot[0] += l.spin[0] * dt; l.rot[1] += l.spin[1] * dt; l.rot[2] += l.spin[2] * dt;
-        const ground = l.x > shoreX(l.z) + 0.2 ? 0.085 : 0.07;
+        const _sx = shoreX(l.z);
+        const overWater = l.x > _sx + 0.2;
+        const ground = overWater ? 0.085 : 0.07;
         if (l.y <= ground) {
-          l.y = ground + (l.x > shoreX(l.z) ? 0.005 : 0.012);
+          l.y = ground + (l.x > _sx ? 0.005 : 0.012);
           l.state = 'rest'; l.restT = rr(4.5, 8.5);
-          if (l.x > shoreX(l.z)) { l.rot[0] = 0; l.rot[1] += 0.6; l.rot[2] = 0.06; }
+          if (l.x > _sx) { l.rot[0] = 0; l.rot[1] += 0.6; l.rot[2] = 0.06; }
           else { l.rot[0] = rr(-0.15, 0.15); l.rot[1] += 0.4; l.rot[2] = rr(-0.15, 0.15); }
         }
       } else {
@@ -3157,87 +3260,184 @@ export const vivariumUpdate = (() => {
   const _q0 = isFinite(_qt) ? ((_qt % 24) + 24) % 24 : 6.05;
   const cycle = { on: false, time: _q0, startTime: _q0, daySeconds: 165, shower: 0, prevTime: _q0 };
   const weather = { rainManual: false, rain: 0, amb: 1, gold: 0.28, night: 0, showerBoost: 0 };
-  let activePreset = 'morning';
-  const climateLooks = { morning:['fair',8.6], golden:['fair',17.55], overcast:['cloudy',13.4], night:['clear',22.3] };
-  const rainHorCol = new THREE.Color(0xa9b4c2), _cA = new THREE.Color();
+  const _restoredPreset = readHmrKey('campus.hmr.lighting.preset');
+  let activePreset = (typeof _restoredPreset === 'string' && _restoredPreset) || 'morning';
+  const rainHorCol = new THREE.Color(0xa9b4c2).convertSRGBToLinear(), _cA = new THREE.Color();
   let previousConditions = '', probeTime = -Infinity, probeHour = -24, probeRain = -1, probeClouds = -1;
+  let lastCycleLabel = '', lastTodClock = '', lastTodUi = 0;
 
   // ---- Cycle & weather UI hooks --------------------------------------------
   const btnCycle = document.getElementById('btn-vivarium-cycle');
   const btnRain = document.getElementById('btn-vivarium-rain');
-  let lastCycleLabel = '';
+  const todSlider = document.getElementById('tod');
+  const todClock = document.getElementById('tod-clock');
+  function clearPresetButtons() {
+    document.querySelectorAll('.light-btn').forEach(b => b.classList.remove('btn-active'));
+  }
+  function syncTodUi(force) {
+    const h = tod.hour;
+    if (todSlider && (force || document.activeElement !== todSlider)) todSlider.value = h.toFixed(2);
+    const label = hhmm(h);
+    if (todClock && label !== lastTodClock) { todClock.textContent = label; lastTodClock = label; }
+  }
+  function stopCycleUi() {
+    cycle.on = false; cycle.shower = 0;
+    setCycleMode(false);
+    btnCycle.classList.remove('btn-active');
+    btnCycle.textContent = 'Vivarium Cycle: Off';
+  }
   function setCycle(on, skipApply) {
     if (on === cycle.on) return;
     cycle.on = on;
     if (on) {
       cycle.time = cycle.startTime; cycle.prevTime = cycle.time; cycle.shower = 0;
+      setCycleMode(true);
+      snapHour(cycle.time);
+      tod.targetOvercast = 0;
       btnCycle.classList.add('btn-active');
-      document.querySelectorAll('.light-btn').forEach(b => b.classList.remove('btn-active'));
+      clearPresetButtons();
       lastCycleLabel = '';
+      syncTodUi(true);
     } else {
       btnCycle.classList.remove('btn-active');
       btnCycle.textContent = 'Vivarium Cycle: Off';
+      setCycleMode(false);
       if (!skipApply) {
-        applyLighting(activePreset);
-        document.querySelectorAll('.light-btn').forEach(b => b.classList.toggle('btn-active', b.dataset.light === activePreset));
+        applyLighting(activePreset || 'morning');
+        document.querySelectorAll('.light-btn').forEach(b => b.classList.toggle('btn-active', b.dataset.light === (activePreset || 'morning')));
       }
     }
   }
-  btnCycle.addEventListener('click', () => setCycle(!cycle.on));
-  btnRain.addEventListener('click', () => {
+  _hmrOn(btnCycle, 'click', () => setCycle(!cycle.on));
+  _hmrOn(btnRain, 'click', () => {
     weather.rainManual = !weather.rainManual;
     btnRain.textContent = 'Monsoon Rain: ' + (weather.rainManual ? 'On' : 'Off');
     btnRain.classList.toggle('btn-active', weather.rainManual);
   });
-  document.querySelectorAll('.light-btn').forEach(btn => btn.addEventListener('click', () => {
+  if (todSlider) _hmrOn(todSlider, 'input', () => {
+    snapHour(parseFloat(todSlider.value) || 0);
+    activePreset = '';
+    try { writeHmrKey('campus.hmr.lighting.preset', ''); } catch (err) {}
+    tod.targetOvercast = 0;
+    if (cycle.on) stopCycleUi();
+    clearPresetButtons();
+    lastTodClock = '';
+    syncTodUi(true);
+  });
+  document.querySelectorAll('.light-btn').forEach(btn => _hmrOn(btn, 'click', () => {
     activePreset = btn.dataset.light;
+    try { writeHmrKey('campus.hmr.lighting.preset', activePreset); } catch (err) {}
     if (cycle.on) setCycle(false, true);
+    setTodPreset(activePreset);
+    syncTodUi(true);
   }));
+  installHmrSaver(() => { try { writeHmrKey('campus.hmr.lighting.preset', activePreset); } catch (err) {} }, 'preset');
+  // Console / legacy hooks: lighting mood == time-of-day preset.
+  window.__skyMood = key => { if (key) setTodPreset(key); };
+  if (window.__allWeather) window.__allWeather.setHour = h => { snapHour(h); syncTodUi(true); };
 
   // ---- Per-frame vivarium update -------------------------------------------
   let lastNow = 0, uiAccum = 0;
+  const _lightFocus = new THREE.Vector3();
+  let _shadowSd = 130; // last applied shadow-frustum half-extent
   function update(dt, now) {
     const time = now * 0.001;
     dt = Math.min(dt, 0.06);
 
-    // 1. Clock & shower schedule
+    // 1. Clock & shower schedule (cek time-of-day model drives light + sky)
+    if (cycle.on) cycle.prevTime = cycle.time;
+    const td = updateTimeOfDay(dt, weather.rain);
     if (cycle.on) {
-      cycle.prevTime = cycle.time;
-      cycle.time = (cycle.time + dt * 24 / cycle.daySeconds) % 24;
+      cycle.time = td.hour;
       if (cycle.prevTime < 15.2 && cycle.time >= 15.2 && cycle.shower <= 0) cycle.shower = 9.0;
-      if (cycle.shower > 0) { cycle.shower = Math.max(0, cycle.shower - dt); }
+      if (cycle.shower > 0) cycle.shower = Math.max(0, cycle.shower - dt);
     }
-    const [dryPreset, presetHour] = climateLooks[cycle.on ? 'morning' : activePreset];
-    const conditions = weather.rainManual || (cycle.on && cycle.shower > 0) ? 'rain' : dryPreset;
+    const showering = cycle.on && cycle.shower > 0;
+    const conditions = weather.rainManual || showering ? 'rain'
+      : (!cycle.on && activePreset === 'overcast' ? 'cloudy' : 'fair');
     if (conditions !== previousConditions) {
       climate.set(conditions); previousConditions = conditions;
     }
-    const hour = cycle.on ? cycle.time : presetHour;
-    if (Math.abs(hour - climate.state.hour) > .00001) climate.setHour(hour);
-    const state = climate.update(dt,camera.position);
+    if (Math.abs(td.hour - climate.state.hour) > .00001) climate.setHour(td.hour);
+    const state = climate.update(dt, camera.position);
     const rain = weather.rain = state.rain;
-    weather.gold = state.sunset; weather.night = state.night;
-    weather.amb = clamp01(state.ambient * 1.85);
-    const direction = state.night > .5 ? state.moon : state.sun;
+    tod.rain = rain;
+    computeTod();
+    weather.gold = td.gold; weather.night = td.night;
+    weather.amb = clamp01(td.dayFade * (1 - td.overcast * 0.18));
+
+    // Cek lighting: extinction-weighted sun/moon colour + golden-hour hemisphere.
+    const direction = td.sunDir;
     const u = skyUniforms;
-    u.sunDir.value.copy(direction); u.sunColor.value.copy(state.tint).lerp(_cA.setHex(0x93c5fd),state.night);
-    u.horizonColor.value.copy(state.horizon).convertLinearToSRGB();
-    u.topColor.value.copy(state.horizon).multiplyScalar(.42).convertLinearToSRGB();
-    u.sunIntensity.value = state.sunlight + .12 * state.moonlight;
-    sunLight.position.copy(direction).multiplyScalar(80); sunLight.color.copy(u.sunColor.value);
-    sunLight.intensity = 3.65 * state.sunlight + .28 * state.moonlight;
-    hemiLight.color.copy(u.horizonColor.value); hemiLight.intensity = .24 + state.ambient;
-    porticoFill.intensity = 2.2 * state.night + .8 * state.sunset;
-    streetLampLights.forEach(l => l.intensity = porticoFill.intensity * 1.2);
-    if (scene.fog) { scene.fog.color.copy(u.horizonColor.value); scene.fog.density = .0018 + .008 * state.fog + .0014 * rain; }
-    waterUniforms.uTop.value.copy(u.topColor.value); waterUniforms.uHorizon.value.copy(u.horizonColor.value);
-    waterUniforms.uSunDir.value.copy(direction); waterUniforms.uSunColor.value.copy(u.sunColor.value);
-    if (!puppyLabOpen && now - probeTime > 1800 && (Math.abs(hour-probeHour) > .35 || Math.abs(rain-probeRain) > .12 || Math.abs(state.clouds-probeClouds) > .08)) {
-      rebuildEnvMap(u.topColor.value.getHex(),u.horizonColor.value.getHex(),hemiLight.groundColor.getHex());
-      container.style.background = 'linear-gradient(#'+u.topColor.value.getHexString()+',#'+u.horizonColor.value.getHexString()+')';
-      probeHour = hour; probeTime = now; probeRain = rain; probeClouds = state.clouds;
+    u.sunDir.value.copy(direction);
+    u.sunColor.value.copy(td.sunLightColor).multiplyScalar(td.sunIntensity / 3.1);
+    u.sunIntensity.value = td.sunIntensity;
+    u.topColor.value.copy(td.zenith);
+    u.horizonColor.value.copy(td.horizon);
+    sunLight.color.copy(td.sunLightColor);
+    sunLight.intensity = td.sunIntensity;
+    hemiLight.color.copy(td.hemiSky);
+    hemiLight.groundColor.copy(td.hemiGround);
+    hemiLight.intensity = td.hemiIntensity;
+    if (isFPS) _lightFocus.set(player.pos.x, player.pos.y, player.pos.z);
+    else _lightFocus.copy(orbitControls.target);
+    sunLight.target.position.copy(_lightFocus);
+    sunLight.target.updateMatrixWorld();
+    sunLight.position.set(
+      _lightFocus.x + td.sunSky.x * 180,
+      _lightFocus.y + Math.max(18, td.sunSky.y * 220),
+      _lightFocus.z + td.sunSky.z * 180
+    );
+    // Dynamically scale/center the orthographic shadow box with camera
+    // altitude/zoom so buildings stay inside it in the aerial Campus Map view.
+    const camAlt = Math.max(0, camera.position.y - _lightFocus.y);
+    const orbitD = camera.position.distanceTo(_lightFocus);
+    const sd = clampN(80 + camAlt * 1.5 + Math.max(0, orbitD - 60) * 0.45, 80, 300);
+    if (Math.abs(sd - _shadowSd) > 3) {
+      _shadowSd = sd;
+      const sc = sunLight.shadow.camera;
+      sc.left = -sd; sc.right = sd; sc.top = sd; sc.bottom = -sd;
+      sc.near = 10; sc.far = 200 + sd * 1.7;
+      sc.updateProjectionMatrix();
     }
-    const amb = weather.amb, gold = weather.gold, night = weather.night;
+    renderer.toneMappingExposure = 0.95;
+    porticoFill.intensity = 2.2 * td.night + .8 * td.gold;
+    streetLampLights.forEach(l => l.intensity = porticoFill.intensity * 1.2);
+    if (scene.fog) {
+      scene.fog.color.copy(td.fogColor);
+      scene.fog.density = td.fogDensity;
+    }
+    // Sky dome + cloud deck state (cek spherical cloud + env sky model).
+    const sc = skyClouds;
+    if (sc) {
+      sc.sunDir.value.copy(td.sunDir);
+      sc.uSunSky.value.copy(td.sunSky);
+      sc.uSkySunColor.value.copy(td.skySun);
+      sc.uGold.value = td.gold; sc.uNight.value = td.night; sc.uOvercast.value = td.overcast;
+      sc.uCloudCover.value = td.cloudCover; sc.uCloudDensity.value = td.cloudDensity;
+      sc.uWindSpeed.value = td.windSpeed;
+      // Shared cek palette uniforms: geometry shaders sample the same baked sky LUT.
+      cekUniforms.uSky.value = sc.uSky.value;
+      cekUniforms.uCekSunDir.value.copy(td.sunDir);
+      cekUniforms.uCekSunCol.value.copy(td.sunCol);
+      cekUniforms.uCekNight.value = td.night;
+      cekUniforms.uCekOvercast.value = td.overcast;
+    }
+    // Vivarium pool water shares the linear cek lighting/fog/finish pipeline.
+    waterUniforms.uTop.value.copy(td.zenith);
+    waterUniforms.uHorizon.value.copy(td.horizon);
+    waterUniforms.uSunDir.value.copy(direction); waterUniforms.uSunColor.value.copy(u.sunColor.value);
+    // Rebuild the PMREM probe at most every ~1.4 game-hours of drift (was 0.03h:
+    // ~2 rebuilds/s constant during cycles for a blurred irradiance — imperceptible).
+    if (!puppyLabOpen && now - probeTime > 450 && (Math.abs(td.hour-probeHour) > .1 || Math.abs(rain-probeRain) > .08 || Math.abs(td.overcast-probeClouds) > .04)) {
+      rebuildEnvMap(td.hemiGround);
+      _cA.copy(td.zenith).convertLinearToSRGB();
+      const topHex = _cA.getHexString();
+      _cA.copy(td.horizon).convertLinearToSRGB();
+      container.style.background = 'linear-gradient(#'+topHex+',#'+_cA.getHexString()+')';
+      probeHour = td.hour; probeTime = now; probeRain = rain; probeClouds = td.overcast;
+    }
+    const amb = weather.amb, gold = td.gold, night = td.night;
     matGlass.emissiveIntensity = 0.03 + night * 1.32 + gold * 0.26;
     waterUniforms.uTime.value = time; waterUniforms.uRain.value = rain;
     waterUniforms.uDay.value = clamp01(amb); waterUniforms.uAmbient.value = clamp01(amb) * (1 - 0.1 * rain);
@@ -3248,7 +3448,10 @@ export const vivariumUpdate = (() => {
     strapFoliage.uniforms.uTime.value = time; strapFoliage.uniforms.uWind.value = windK * 1.15;
     canopyFoliage.uniforms.uTime.value = time; canopyFoliage.uniforms.uWind.value = windK * 1.1;
     grassUniforms.uTime.value = time; grassUniforms.uWind.value = clamp01(windK * 0.95);
-    grassUniforms.uSunDir.value.copy(sunLight.position).normalize();
+    grassUniforms.uRain.value = rain;
+    grassUniforms.uNight.value = night;
+    grassUniforms.uFrame.value = Math.floor(time * 24) % 4096;
+    grassUniforms.uSunDir.value.copy(direction);
     grassUniforms.uSunCol.value.copy(sunLight.color).multiplyScalar(sunLight.intensity);
     grassUniforms.uHemiSky.value.copy(hemiLight.color).multiplyScalar(hemiLight.intensity);
     grassUniforms.uHemiGnd.value.copy(hemiLight.groundColor).multiplyScalar(hemiLight.intensity);
@@ -3257,6 +3460,18 @@ export const vivariumUpdate = (() => {
       grassUniforms.uFogDensity.value = scene.fog.density || 0.0;
     }
     grassUniforms.uExposure.value = renderer.toneMappingExposure;
+    // Open-world water shader state (waves / fresnel / depth / foam)
+    worldWaterUniforms.uTime.value = time;
+    worldWaterUniforms.uRain.value = rain;
+    worldWaterUniforms.uSunDir.value.copy(direction);
+    worldWaterUniforms.uSunCol.value.copy(sunLight.color).multiplyScalar(sunLight.intensity);
+    worldWaterUniforms.uSkyTop.value.copy(td.zenith);
+    worldWaterUniforms.uSkyHorizon.value.copy(td.horizon);
+    if (scene.fog) {
+      worldWaterUniforms.uFogColor.value.copy(scene.fog.color);
+      worldWaterUniforms.uFogDensity.value = scene.fog.density || 0.0;
+    }
+    worldWaterUniforms.uExposure.value = renderer.toneMappingExposure;
     if (isFPS) {
       grassUniforms.uFocus.value.set(camera.position.x, 0, camera.position.z);
       grassUniforms.uPlayer.value.set(player.pos.x, player.pos.z, 1.55);
@@ -3265,9 +3480,22 @@ export const vivariumUpdate = (() => {
       grassUniforms.uPlayer.value.set(0, 0, 0.001);
     }
     if (puppyRoot) grassUniforms.uPuppy.value.set(puppyRoot.position.x, puppyRoot.position.z, 0.95);
+    // Feed the cek custom-shader pipeline (terrain + buildings sample this).
+    const cekSunShadow = sunLight.shadow;
+    if (cekSunShadow && cekSunShadow.map) {
+      if (cekShadowUniforms.uShadowMap.value !== cekSunShadow.map.texture) cekShadowUniforms.uShadowMap.value = cekSunShadow.map.texture;
+      cekShadowUniforms.uShadowMatrix.value.copy(cekSunShadow.matrix);
+      cekShadowUniforms.uShadowSize.value.set(cekSunShadow.mapSize.x, cekSunShadow.mapSize.y);
+      cekShadowUniforms.uShadowBias.value = cekSunShadow.bias;
+      cekShadowUniforms.uShadowOn.value = 1;
+    } else {
+      cekShadowUniforms.uShadowOn.value = 0;
+    }
+    // Contact-AO pads fade out with camera distance (invisible from the aerial view).
+    if (campusContactAoMat) campusContactAoMat.opacity = 0.45 * (1 - clampN((orbitD - 220) / 260, 0, 1));
     const grassSunShadow = sunLight.shadow;
     if (grassSunShadow && grassSunShadow.map) {
-      grassUniforms.uShadowMap.value = grassSunShadow.map.texture;
+      if (grassUniforms.uShadowMap.value !== grassSunShadow.map.texture) grassUniforms.uShadowMap.value = grassSunShadow.map.texture;
       grassUniforms.uShadowMatrix.value.copy(grassSunShadow.matrix);
       grassUniforms.uShadowSize.value.set(grassSunShadow.mapSize.x, grassSunShadow.mapSize.y);
       grassUniforms.uShadowBias.value = grassSunShadow.bias;
@@ -3276,6 +3504,7 @@ export const vivariumUpdate = (() => {
       grassUniforms.uShadowOn.value = 0;
     }
     if (updateProceduralGrass) updateProceduralGrass();
+    if (now - lastTodUi > 120) { lastTodUi = now; syncTodUi(false); }
 
     sporeUniforms.uTime.value = time;
     sporeUniforms.uAmt.value = (0.28 + 0.5 * clamp01(amb)) * (1 - 0.35 * rain) * (1 - 0.45 * night);
@@ -3293,13 +3522,13 @@ export const vivariumUpdate = (() => {
 
     // mist cards thicken with rain & at dawn/dusk
     const mistAmt = 0.35 + 0.55 * rain + 0.45 * gold * clamp01(amb * 1.4) + 0.18 * night;
+    const isDayMix = clamp01(1 - night), mistLerp = _cA.setRGB(0.95, 0.97, 1.0);
     for (const ms of mistSprites) {
       ms.mat.opacity = ms.base * mistAmt;
       ms.sp.position.x = ms.x0 + Math.sin(time * ms.speed + ms.seed) * 1.8;
       ms.sp.position.y = ms.y + Math.sin(time * 0.2 + ms.seed) * 0.12;
       ms.mat.rotation = Math.sin(time * 0.05 + ms.seed) * 0.15;
-      const isDayMix = cycle.on ? clamp01(amb * 1.2) : (activePreset === 'night' ? 0.08 : 0.9);
-      ms.mat.color.copy(skyUniforms.horizonColor.value).lerp(rainHorCol, 0.35 + 0.3 * rain).lerp(_cA.setRGB(0.95, 0.97, 1.0), 0.25 * isDayMix);
+      ms.mat.color.copy(skyUniforms.horizonColor.value).lerp(rainHorCol, 0.35 + 0.3 * rain).lerp(mistLerp, 0.25 * isDayMix);
     }
 
     // throughfall shafts lean along the sun and shimmer
@@ -4082,12 +4311,28 @@ export const vivariumUpdate = (() => {
   }
 
   // ---- Projected-sphere specimen picking ---------------------------------
+  let _fovKH = -1, _fovKF = -1, _fovK = 0;
+  function _getFovK(h) {
+    if (h !== _fovKH || camera.fov !== _fovKF) {
+      _fovKF = camera.fov; _fovKH = h;
+      _fovK = (h * 0.5) / Math.tan(camera.fov * 0.5 * (Math.PI / 180));
+    }
+    return _fovK;
+  }
+  const _vivC = Math.cos(VIV_ROT), _vivS = Math.sin(VIV_ROT);
   function specLivePos(spec, out) {
-    return spec.getPos ? out.copy(spec.getPos()) : out.copy(spec.pos);
+    if (spec.getPos) out.copy(spec.getPos()); else out.copy(spec.pos);
+    if (spec.key !== 'puppy') {
+      const dx = out.x - VIV_PIVOT.x, dz = out.z - VIV_PIVOT.z;
+      out.x = VIVARIUM.x + dx * _vivC + dz * _vivS;
+      out.z = VIVARIUM.z - dx * _vivS + dz * _vivC;
+      out.y += CAMPUS_Y;
+    }
+    return out;
   }
   function pickSpecimen(nx, ny, padPx) {
     const w = container.clientWidth || window.innerWidth, h = container.clientHeight || window.innerHeight;
-    const fovK = (h * 0.5) / Math.tan(camera.fov * 0.5 * (Math.PI / 180));
+    const fovK = _getFovK(h);
     camera.updateMatrixWorld();
     const px = (nx * 0.5 + 0.5) * w, py = (-ny * 0.5 + 0.5) * h;
     let best = null, bestScore = 1e9, bestDist = 0;
@@ -4095,9 +4340,11 @@ export const vivariumUpdate = (() => {
       const spec = SPECIMENS[i];
       specLivePos(spec, _probe);
       _mv.copy(_probe).applyMatrix4(camera.matrixWorldInverse);
-      const dist = _mv.length();
-      if (_mv.z > -0.2 || dist < 0.05) continue;
-      _clip.copy(_probe).project(camera);
+      const lsq = _mv.lengthSq();
+      if (_mv.z > -0.2 || lsq < 0.0025) continue;
+      const dist = Math.sqrt(lsq);
+      // project() re-applies matrixWorldInverse — reuse the already-transformed _mv.
+      _clip.copy(_mv).applyMatrix4(camera.projectionMatrix);
       if (_clip.x < -1.25 || _clip.x > 1.25 || _clip.y < -1.25 || _clip.y > 1.25) continue;
       const sx = (_clip.x * 0.5 + 0.5) * w, sy = (-_clip.y * 0.5 + 0.5) * h;
       let rpx = (spec.radius / dist) * fovK;
@@ -4240,6 +4487,8 @@ export const vivariumUpdate = (() => {
 
   // ---- Per-frame focus follow, reticle, tooltip & scanner screen ---------
   function updateSpecimenFocus(dt, time) {
+    // Read the viewport once per frame — mid-loop clientWidth reads force layout.
+    const cw = container.clientWidth || window.innerWidth, ch = container.clientHeight || window.innerHeight;
     if (scanAnim > 0) scanAnim = Math.max(0, scanAnim - dt * 2.6);
     if (scanFailT > 0) { scanFailT = Math.max(0, scanFailT - dt); if (scanFailT === 0) screenDirty = true; }
     if (toastT > 0) { toastT -= dt; if (toastT <= 0) scanToast.classList.add('hidden'); }
@@ -4264,10 +4513,14 @@ export const vivariumUpdate = (() => {
       if (focus.scanT < 1) {
         focus.scanT = Math.min(1, focus.scanT + dt / 0.6);
         const pct = Math.round(focus.scanT * 100);
-        scanEls.progress.style.width = pct + '%';
-        scanEls.live.textContent = 'BIO-SCANNER · ANALYZING ' + pct + '%';
-        scanReticleTag.textContent = 'ANALYZING ' + pct + '%';
-        screenDirty = true;
+        // Writes only when the integer percent moved — was every frame.
+        if (pct !== focus._lastPct) {
+          focus._lastPct = pct;
+          scanEls.progress.style.width = pct + '%';
+          scanEls.live.textContent = 'BIO-SCANNER · ANALYZING ' + pct + '%';
+          scanReticleTag.textContent = 'ANALYZING ' + pct + '%';
+          screenDirty = true;
+        }
         if (focus.scanT >= 1) onScanComplete();
       }
       if (focus.mode === 'orbit') {
@@ -4305,24 +4558,26 @@ export const vivariumUpdate = (() => {
     // Reticle brackets + telemetry
     if (focus) {
       const spec = focus.spec;
-      const w = container.clientWidth || window.innerWidth, h = container.clientHeight || window.innerHeight;
+      const w = cw, h = ch;
       camera.updateMatrixWorld();
       _mv.copy(live).applyMatrix4(camera.matrixWorldInverse);
       const dist = _mv.length();
-      _clip.copy(live).project(camera);
+      _clip.copy(_mv).applyMatrix4(camera.projectionMatrix);
       const onScreen = _mv.z < -0.05 && _clip.x > -1.08 && _clip.x < 1.08 && _clip.y > -1.08 && _clip.y < 1.08;
       if (onScreen) {
-        const fovK = (h * 0.5) / Math.tan(camera.fov * 0.5 * (Math.PI / 180));
+        const fovK = _getFovK(h);
         let rpx = (spec.radius / Math.max(0.25, dist)) * fovK;
         rpx = clampN(rpx, 30, Math.min(w, h) * 0.42);
-        scanReticle.style.width = (rpx * 2).toFixed(1) + 'px';
-        scanReticle.style.height = (rpx * 2).toFixed(1) + 'px';
-        scanReticle.style.left = ((_clip.x * 0.5 + 0.5) * w).toFixed(1) + 'px';
-        scanReticle.style.top = ((-_clip.y * 0.5 + 0.5) * h).toFixed(1) + 'px';
+        // Cache the rounded values — write style only when they actually change.
+        const rw = (rpx * 2).toFixed(1), rl = ((_clip.x * 0.5 + 0.5) * w).toFixed(1), rt = ((-_clip.y * 0.5 + 0.5) * h).toFixed(1);
+        const rc = scanReticle._wcache || (scanReticle._wcache = {});
+        if (rc.w !== rw) { rc.w = rw; scanReticle.style.width = rw + 'px'; scanReticle.style.height = rw + 'px'; }
+        if (rc.l !== rl) { rc.l = rl; scanReticle.style.left = rl + 'px'; }
+        if (rc.t !== rt) { rc.t = rt; scanReticle.style.top = rt + 'px'; }
         if (scanReticle.classList.contains('hidden')) scanReticle.classList.remove('hidden');
-        scanReticle.style.opacity = '1';
+        if (scanReticle.style.opacity !== '1') scanReticle.style.opacity = '1';
       } else {
-        scanReticle.style.opacity = '0';
+        if (scanReticle.style.opacity !== '0') scanReticle.style.opacity = '0';
       }
       telemetryAcc += dt;
       if (telemetryAcc > 0.12) {
@@ -4378,13 +4633,11 @@ export const vivariumUpdate = (() => {
     }
     if (cand) {
       if (candScan) {
-        const w = container.clientWidth || window.innerWidth, h = container.clientHeight || window.innerHeight;
-        scanTip.style.left = (w * 0.5 + 34) + 'px'; scanTip.style.top = (h * 0.5 + 26) + 'px';
+        scanTip.style.left = (cw * 0.5 + 34) + 'px'; scanTip.style.top = (ch * 0.5 + 26) + 'px';
       } else {
         let tx = hoverClient.x + 16, ty = hoverClient.y + 18;
-        const w = container.clientWidth || window.innerWidth, h = container.clientHeight || window.innerHeight;
-        if (tx > w - 260) tx = Math.max(8, hoverClient.x - 256);
-        if (ty > h - 76) ty = hoverClient.y - 62;
+        if (tx > cw - 260) tx = Math.max(8, hoverClient.x - 256);
+        if (ty > ch - 76) ty = hoverClient.y - 62;
         scanTip.style.left = tx + 'px'; scanTip.style.top = ty + 'px';
       }
     }
@@ -4401,11 +4654,11 @@ export const vivariumUpdate = (() => {
     if (focus && focus.mode === 'fps' && w !== 'scanner') releaseFocus();
   }
 
-  renderer.domElement.addEventListener('pointerdown', e => {
+  _hmrOn(renderer.domElement, 'pointerdown', e => {
     if (puppyLabIsOpen() || isFPS || (e.pointerType === 'mouse' && e.button !== 0)) return;
     pdId = e.pointerId; pdX = e.clientX; pdY = e.clientY;
   });
-  renderer.domElement.addEventListener('pointerup', e => {
+  _hmrOn(renderer.domElement, 'pointerup', e => {
     if (puppyLabIsOpen()) { pdId = -1; return; }
     if (pdId !== e.pointerId) return;
     pdId = -1;
@@ -4421,8 +4674,8 @@ export const vivariumUpdate = (() => {
       scanAnim = 1; screenDirty = true; focusSpecimen(hit.spec, 'orbit');
     }
   });
-  renderer.domElement.addEventListener('pointercancel', e => { if (pdId === e.pointerId) pdId = -1; });
-  renderer.domElement.addEventListener('pointermove', e => {
+  _hmrOn(renderer.domElement, 'pointercancel', e => { if (pdId === e.pointerId) pdId = -1; });
+  _hmrOn(renderer.domElement, 'pointermove', e => {
     if (puppyLabIsOpen()) return;
     const r = renderer.domElement.getBoundingClientRect();
     hoverActive = true;
@@ -4430,23 +4683,39 @@ export const vivariumUpdate = (() => {
     hoverNdc.x = ((e.clientX - r.left) / r.width) * 2 - 1;
     hoverNdc.y = -((e.clientY - r.top) / r.height) * 2 + 1;
   });
-  renderer.domElement.addEventListener('pointerleave', () => { if (!puppyLabIsOpen()) hoverActive = false; });
+  _hmrOn(renderer.domElement, 'pointerleave', () => { if (!puppyLabIsOpen()) hoverActive = false; });
 
-  window.addEventListener('keydown', e => {
+  _hmrOn(window, 'keydown', e => {
     if (puppyLabIsOpen()) return;
     if (e.code === 'Digit1') selectWeapon('scanner');
     else if (e.code === 'Escape' && !isFPS) releaseFocus();
   });
-  document.addEventListener('pointerlockchange', () => {
+  _hmrOn(document, 'pointerlockchange', () => {
     if (!pointerLocked && focus && focus.mode === 'fps' && !window.__fpsMouseFree) releaseFocus();
   });
-  orbitControls.addEventListener('start', () => {
+  _hmrOn(orbitControls, 'start', () => {
     if (focus && focus.mode === 'orbit' && focus.t < 1) focus.t = 1;
   });
   const btnModeToggleEl = document.getElementById('btn-mode-toggle');
-  if (btnModeToggleEl) btnModeToggleEl.addEventListener('click', () => releaseFocus());
-  document.querySelectorAll('.loc-btn').forEach(b => b.addEventListener('click', () => releaseFocus()));
-  scanEls.close.addEventListener('click', () => releaseFocus());
+  if (btnModeToggleEl) _hmrOn(btnModeToggleEl, 'click', () => releaseFocus());
+  document.querySelectorAll('.loc-btn').forEach(b => _hmrOn(b, 'click', () => releaseFocus()));
+  _hmrOn(scanEls.close, 'click', () => releaseFocus());
+
+  function _disposeVivariumInstance() {
+    // Stop procedural ambience (clears its internal timer)
+    try { if (puppySoundEngine) puppySoundEngine.stop(); } catch (err) {}
+    try { puppySoundEngine = null; } catch (err) {}
+    try { if (cycle) cycle.on = false; } catch (err) {}
+    _hmrOffAll();
+    // Remove & dispose scene roots created by this module
+    try { scene.remove(vivSpin); } catch (err) {}
+    try { if (puppyRoot.parent) puppyRoot.parent.remove(puppyRoot); } catch (err) {}
+    try { if (labGroup && labGroup.parent) labGroup.parent.remove(labGroup); } catch (err) {}
+    try { disposeObject3D(vivSpin); } catch (err) {}
+    try { disposeObject3D(puppyRoot); } catch (err) {}
+    try { if (labGroup) disposeObject3D(labGroup); } catch (err) {}
+  }
+  registerHmrModule('Vivarium', { update, dispose: _disposeVivariumInstance, sharedUniforms: null });
 
   // Debug / test handle for the specimen registry and scanner state.
   window.__vivariumScanner = {
@@ -4469,6 +4738,9 @@ export const vivariumUpdate = (() => {
     puppyRoot, puppyLab, puppy, puppyMixer,
     puppyStartBarkClip
   };
+
+
+  injectDistanceFog(vivSpin);
 
   return update;
 })();

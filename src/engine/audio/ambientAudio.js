@@ -304,3 +304,5 @@
     }
     return { AmbientAudio, WEATHER };
   })();
+
+if (typeof window !== 'undefined') window.__campusAmbientAudio = { AmbientAudioEngine, dispose() {} };

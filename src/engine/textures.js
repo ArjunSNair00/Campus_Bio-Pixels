@@ -1,5 +1,10 @@
 // Procedural canvas PBR textures (colour + bump).
 // Extracted from the original single-file campus application.
+import { recycleHmrModule, registerHmrModule } from './hmrState.js';
+
+recycleHmrModule('Textures');
+
+const _hmrTextures = [];
     // =========================================================================
     // 3. HIGH-DETAIL PROCEDURAL PBR TEXTURES (COLOR + BUMP)
     // =========================================================================
@@ -22,6 +27,7 @@
     }
     function _sealCanvasTex(canvas, repeatX, repeatY, srgb = true) {
       const t = new THREE.CanvasTexture(canvas);
+      _hmrTextures.push(t);
       t.wrapS = t.wrapT = THREE.RepeatWrapping;
       if (srgb) t.encoding = THREE.sRGBEncoding;
       t.repeat.set(repeatX, repeatY);
@@ -84,9 +90,9 @@
         for (let k = 0; k < 28; k++) { x += (Math.random() - 0.5) * 22; y += 5 + Math.random() * 11; ctx.lineTo(x, y); }
         ctx.stroke();
       }
-      const map = new THREE.CanvasTexture(c);
+      const map = new THREE.CanvasTexture(c); _hmrTextures.push(map);
       map.wrapS = map.wrapT = THREE.RepeatWrapping; map.encoding = THREE.sRGBEncoding; map.repeat.set(3, 2); map.anisotropy = 8;
-      const bumpMap = new THREE.CanvasTexture(b);
+      const bumpMap = new THREE.CanvasTexture(b); _hmrTextures.push(bumpMap);
       bumpMap.wrapS = bumpMap.wrapT = THREE.RepeatWrapping; bumpMap.repeat.set(3, 2); bumpMap.anisotropy = 4;
       return { map, bumpMap };
     }
@@ -136,9 +142,9 @@
           bCtx.fillStyle = '#0c0c0c'; bCtx.fillRect(x, y + rh - 4, cw, 4);
         }
       }
-      const map = new THREE.CanvasTexture(c);
+      const map = new THREE.CanvasTexture(c); _hmrTextures.push(map);
       map.wrapS = map.wrapT = THREE.RepeatWrapping; map.encoding = THREE.sRGBEncoding; map.repeat.set(rx, ry); map.anisotropy = 8;
-      const bumpMap = new THREE.CanvasTexture(b);
+      const bumpMap = new THREE.CanvasTexture(b); _hmrTextures.push(bumpMap);
       bumpMap.wrapS = bumpMap.wrapT = THREE.RepeatWrapping; bumpMap.repeat.set(rx, ry); bumpMap.anisotropy = 4;
       return { map, bumpMap };
     }
@@ -185,9 +191,9 @@
         ctx.fillStyle = 'rgba(52,66,34,' + (0.08 + Math.random() * 0.12).toFixed(3) + ')';
         ctx.beginPath(); ctx.ellipse(x, y, 3 + Math.random() * 7, 1.5 + Math.random() * 2.5, Math.random() * 3, 0, 6.283); ctx.fill();
       }
-      const map = new THREE.CanvasTexture(c);
+      const map = new THREE.CanvasTexture(c); _hmrTextures.push(map);
       map.wrapS = map.wrapT = THREE.RepeatWrapping; map.encoding = THREE.sRGBEncoding; map.repeat.set(8, 8); map.anisotropy = 8;
-      const bumpMap = new THREE.CanvasTexture(b);
+      const bumpMap = new THREE.CanvasTexture(b); _hmrTextures.push(bumpMap);
       bumpMap.wrapS = bumpMap.wrapT = THREE.RepeatWrapping; bumpMap.repeat.set(8, 8); bumpMap.anisotropy = 4;
       return { map, bumpMap };
     }
@@ -264,10 +270,10 @@
           }
         }
       }
-      const map = new THREE.CanvasTexture(c);
+      const map = new THREE.CanvasTexture(c); _hmrTextures.push(map);
       map.wrapS = map.wrapT = THREE.RepeatWrapping; map.encoding = THREE.sRGBEncoding; map.repeat.set(rx, ry);
       map.anisotropy = 8;
-      const bumpMap = new THREE.CanvasTexture(b);
+      const bumpMap = new THREE.CanvasTexture(b); _hmrTextures.push(bumpMap);
       bumpMap.wrapS = bumpMap.wrapT = THREE.RepeatWrapping; bumpMap.repeat.set(rx, ry);
       bumpMap.anisotropy = 4;
       return { map, bumpMap };
@@ -287,7 +293,7 @@
           const u = x / S, v = y / S, i = (y * S + x) * 4;
           const low = nLow(u, v), mid = nMid(u, v);
           const track = Math.exp(-Math.pow((u - 0.29) / 0.075, 2)) + Math.exp(-Math.pow((u - 0.71) / 0.075, 2));
-          const base = 38 + (low - 0.5) * 16 + (mid - 0.5) * 10 - track * 7;
+          const base = 84 + (low - 0.5) * 16 + (mid - 0.5) * 10 - track * 11;
           const g = (Math.random() - 0.5) * 12;
           img.data[i] = Math.max(0, Math.min(255, base + g - 1));
           img.data[i + 1] = Math.max(0, Math.min(255, base + 1 + g));
@@ -320,9 +326,9 @@
         gr.addColorStop(0, 'rgba(8,8,10,0.22)'); gr.addColorStop(1, 'rgba(8,8,10,0)');
         ctx.fillStyle = gr; ctx.beginPath(); ctx.arc(x, y, r, 0, 6.283); ctx.fill();
       }
-      const map = new THREE.CanvasTexture(c);
+      const map = new THREE.CanvasTexture(c); _hmrTextures.push(map);
       map.wrapS = map.wrapT = THREE.RepeatWrapping; map.encoding = THREE.sRGBEncoding; map.repeat.set(1, 1); map.anisotropy = 8;
-      const bumpMap = new THREE.CanvasTexture(b);
+      const bumpMap = new THREE.CanvasTexture(b); _hmrTextures.push(bumpMap);
       bumpMap.wrapS = bumpMap.wrapT = THREE.RepeatWrapping; bumpMap.repeat.set(1, 1); bumpMap.anisotropy = 4;
       return { map, bumpMap };
     }
@@ -389,9 +395,9 @@
       eCtx.fillStyle = '#000';
       eCtx.fillRect(0, 0, S, 15); eCtx.fillRect(0, S - 15, S, 15); eCtx.fillRect(0, 0, 15, S); eCtx.fillRect(S - 15, 0, 15, S);
       eCtx.fillRect(S / 2 - 5, 0, 10, S); eCtx.fillRect(0, S / 2 - 5, S, 10);
-      const map = new THREE.CanvasTexture(c);
+      const map = new THREE.CanvasTexture(c); _hmrTextures.push(map);
       map.encoding = THREE.sRGBEncoding; map.anisotropy = 4;
-      const emissiveMap = new THREE.CanvasTexture(e);
+      const emissiveMap = new THREE.CanvasTexture(e); _hmrTextures.push(emissiveMap);
       emissiveMap.encoding = THREE.sRGBEncoding;
       return { map, emissiveMap };
     }
@@ -431,9 +437,9 @@
         ctx.fillStyle = 'rgba(130,88,52,0.22)'; ctx.fillRect(x + 2.5, 0, 1.5, S);
         bCtx.fillStyle = '#1c1c1c'; bCtx.fillRect(x, 0, 2.5, S);
       }
-      const map = new THREE.CanvasTexture(c);
+      const map = new THREE.CanvasTexture(c); _hmrTextures.push(map);
       map.wrapS = map.wrapT = THREE.RepeatWrapping; map.encoding = THREE.sRGBEncoding; map.repeat.set(1, 1); map.anisotropy = 4;
-      const bumpMap = new THREE.CanvasTexture(b);
+      const bumpMap = new THREE.CanvasTexture(b); _hmrTextures.push(bumpMap);
       bumpMap.wrapS = bumpMap.wrapT = THREE.RepeatWrapping; bumpMap.repeat.set(1, 1);
       return { map, bumpMap };
     }
@@ -470,9 +476,9 @@
         ctx.fillStyle = 'rgba(128,74,38,' + (0.12 + Math.random() * 0.25).toFixed(2) + ')';
         ctx.fillRect(Math.random() * S, Math.random() * S, 1 + Math.random() * 2.5, 1 + Math.random() * 2.5);
       }
-      const map = new THREE.CanvasTexture(c);
+      const map = new THREE.CanvasTexture(c); _hmrTextures.push(map);
       map.wrapS = map.wrapT = THREE.RepeatWrapping; map.encoding = THREE.sRGBEncoding; map.repeat.set(0.22, 0.22); map.anisotropy = 8;
-      const bumpMap = new THREE.CanvasTexture(b);
+      const bumpMap = new THREE.CanvasTexture(b); _hmrTextures.push(bumpMap);
       bumpMap.wrapS = bumpMap.wrapT = THREE.RepeatWrapping; bumpMap.repeat.set(0.22, 0.22); bumpMap.anisotropy = 4;
       return { map, bumpMap };
     }
@@ -507,9 +513,9 @@
         gr.addColorStop(0, 'rgba(62,54,42,0.10)'); gr.addColorStop(0.6, 'rgba(62,54,42,0.03)'); gr.addColorStop(1, 'rgba(62,54,42,0)');
         ctx.fillStyle = gr; ctx.fillRect(x, 0, 4 + Math.random() * 20, S);
       }
-      const map = new THREE.CanvasTexture(c);
+      const map = new THREE.CanvasTexture(c); _hmrTextures.push(map);
       map.wrapS = map.wrapT = THREE.RepeatWrapping; map.encoding = THREE.sRGBEncoding; map.repeat.set(2, 2); map.anisotropy = 8;
-      const bumpMap = new THREE.CanvasTexture(b);
+      const bumpMap = new THREE.CanvasTexture(b); _hmrTextures.push(bumpMap);
       bumpMap.wrapS = bumpMap.wrapT = THREE.RepeatWrapping; bumpMap.repeat.set(2, 2);
       return { map, bumpMap };
     }
@@ -556,9 +562,9 @@
         gr.addColorStop(1, green ? 'rgba(108,126,84,0)' : 'rgba(196,192,170,0)');
         ctx.fillStyle = gr; ctx.beginPath(); ctx.arc(x, y, r, 0, 6.283); ctx.fill();
       }
-      const map = new THREE.CanvasTexture(c);
+      const map = new THREE.CanvasTexture(c); _hmrTextures.push(map);
       map.wrapS = map.wrapT = THREE.RepeatWrapping; map.encoding = THREE.sRGBEncoding; map.repeat.set(2, 2); map.anisotropy = 4;
-      const bumpMap = new THREE.CanvasTexture(b);
+      const bumpMap = new THREE.CanvasTexture(b); _hmrTextures.push(bumpMap);
       bumpMap.wrapS = bumpMap.wrapT = THREE.RepeatWrapping; bumpMap.repeat.set(2, 2);
       return { map, bumpMap };
     }
@@ -599,9 +605,9 @@
           bCtx.save(); bCtx.translate(px, py); bCtx.rotate(a); bCtx.beginPath(); bCtx.ellipse(0, 0, l, w, 0, 0, 6.283); bCtx.fill(); bCtx.restore();
         }
       }
-      const map = new THREE.CanvasTexture(c);
+      const map = new THREE.CanvasTexture(c); _hmrTextures.push(map);
       map.wrapS = map.wrapT = THREE.RepeatWrapping; map.encoding = THREE.sRGBEncoding; map.repeat.set(2, 2); map.anisotropy = 4;
-      const bumpMap = new THREE.CanvasTexture(b);
+      const bumpMap = new THREE.CanvasTexture(b); _hmrTextures.push(bumpMap);
       bumpMap.wrapS = bumpMap.wrapT = THREE.RepeatWrapping; bumpMap.repeat.set(2, 2);
       return { map, bumpMap };
     }
@@ -628,7 +634,7 @@
       }
       // pale spike above head
       ctx.fillStyle = '#b59a62'; ctx.fillRect(W / 2 - 1.5, 0, 3, 9);
-      const t = new THREE.CanvasTexture(c);
+      const t = new THREE.CanvasTexture(c); _hmrTextures.push(t);
       t.encoding = THREE.sRGBEncoding; t.anisotropy = 2;
       return { map: t };
     }
@@ -672,9 +678,9 @@
         bCtx.fillStyle = '#bdbdbd'; bCtx.fillRect(0, y + 3, W, 7);
         bCtx.fillStyle = '#f4f4f4'; bCtx.fillRect(0, y - 4, W, 1.6);
       }
-      const map = new THREE.CanvasTexture(c);
+      const map = new THREE.CanvasTexture(c); _hmrTextures.push(map);
       map.wrapS = map.wrapT = THREE.RepeatWrapping; map.encoding = THREE.sRGBEncoding; map.anisotropy = 4;
-      const bumpMap = new THREE.CanvasTexture(b);
+      const bumpMap = new THREE.CanvasTexture(b); _hmrTextures.push(bumpMap);
       bumpMap.wrapS = bumpMap.wrapT = THREE.RepeatWrapping;
       return { map, bumpMap };
     }
@@ -710,9 +716,9 @@
         gr.addColorStop(0, 'rgba(124,108,66,0.30)'); gr.addColorStop(1, 'rgba(124,108,66,0)');
         ctx.fillStyle = gr; ctx.beginPath(); ctx.arc(x, y, r, 0, 6.283); ctx.fill();
       }
-      const map = new THREE.CanvasTexture(c);
+      const map = new THREE.CanvasTexture(c); _hmrTextures.push(map);
       map.wrapS = map.wrapT = THREE.RepeatWrapping; map.encoding = THREE.sRGBEncoding; map.repeat.set(1, 1); map.anisotropy = 8;
-      const bumpMap = new THREE.CanvasTexture(b);
+      const bumpMap = new THREE.CanvasTexture(b); _hmrTextures.push(bumpMap);
       bumpMap.wrapS = bumpMap.wrapT = THREE.RepeatWrapping; bumpMap.repeat.set(1, 1);
       return { map, bumpMap };
     }
@@ -742,9 +748,9 @@
         gr.addColorStop(0, Math.random() < 0.5 ? 'rgba(224,176,140,0.22)' : 'rgba(96,46,30,0.22)'); gr.addColorStop(1, 'rgba(0,0,0,0)');
         ctx.fillStyle = gr; ctx.beginPath(); ctx.arc(x, y, r, 0, 6.283); ctx.fill();
       }
-      const map = new THREE.CanvasTexture(c);
+      const map = new THREE.CanvasTexture(c); _hmrTextures.push(map);
       map.wrapS = map.wrapT = THREE.RepeatWrapping; map.encoding = THREE.sRGBEncoding; map.repeat.set(2, 1); map.anisotropy = 8;
-      const bumpMap = new THREE.CanvasTexture(b);
+      const bumpMap = new THREE.CanvasTexture(b); _hmrTextures.push(bumpMap);
       bumpMap.wrapS = bumpMap.wrapT = THREE.RepeatWrapping; bumpMap.repeat.set(2, 1);
       return { map, bumpMap };
     }
@@ -760,7 +766,15 @@
         ctx.font = `bold ${sizes[i]}px "Inter", Arial, sans-serif`;
         ctx.fillText(ln, w / 2, ((i + 1) / (lines.length + 1)) * h);
       });
-      const t = new THREE.CanvasTexture(c); t.encoding = THREE.sRGBEncoding; t.anisotropy = 8;
+      const t = new THREE.CanvasTexture(c); _hmrTextures.push(t); t.encoding = THREE.sRGBEncoding; t.anisotropy = 8;
       return t;
     }
 
+    // ──────────────── HMR disposal ────────────────
+    function dispose() {
+      const seen = new Set(_hmrTextures);
+      for (const t of seen) { try { t.dispose(); } catch (err) {} }
+      _hmrTextures.length = 0;
+    }
+
+    registerHmrModule('Textures', { dispose, sharedUniforms: null });

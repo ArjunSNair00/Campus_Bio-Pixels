@@ -1,7 +1,11 @@
 // Shared PBR materials built from the procedural textures.
 // Extracted from the original single-file campus application.
 
+import { cekMat } from './cekShader.js';
 import { createAsphaltTex, createBambooTex, createBarkTex, createClayTileTex, createConcreteTex, createCourtTex, createFoliageTex, createGrassTex, createMetalRoofTex, createPaverTex, createPlasterTex, createReedTex, createTurfTex, createWindowTex, createWoodTex } from './textures.js';
+import { recycleHmrModule, registerHmrModule, disposeMaterials } from './hmrState.js';
+
+recycleHmrModule('Materials');
 
     // =========================================================================
     // 4. SHARED PBR MATERIALS
@@ -30,26 +34,55 @@ import { createAsphaltTex, createBambooTex, createBarkTex, createClayTileTex, cr
     export const wallConcMap = concreteTex.map.clone(); wallConcMap.needsUpdate = true; wallConcMap.repeat.set(26, 1.4);
     export const wallConcBump = concreteTex.bumpMap.clone(); wallConcBump.needsUpdate = true; wallConcBump.repeat.set(26, 1.4);
 
-    export const matWall = new THREE.MeshStandardMaterial({ map: plasterA.map, bumpMap: plasterA.bumpMap, bumpScale: 0.06, roughness: 0.9, metalness: 0.02 });
-    export const matPavWall = new THREE.MeshStandardMaterial({ map: plasterPav.map, bumpMap: plasterPav.bumpMap, bumpScale: 0.055, roughness: 0.88, metalness: 0.02 });
-    export const matCol = new THREE.MeshStandardMaterial({ map: plasterPav.map, bumpMap: plasterPav.bumpMap, bumpScale: 0.035, color: 0xfbf1e2, roughness: 0.8, metalness: 0.02 });
-    export const matOrangePlinth = new THREE.MeshStandardMaterial({ color: 0xc96a28, roughness: 0.8, metalness: 0.04 });
-    export const matWhiteTrim = new THREE.MeshStandardMaterial({ map: plasterPav.map, bumpMap: plasterPav.bumpMap, bumpScale: 0.022, color: 0xf4f1ea, roughness: 0.62, metalness: 0.04 });
-    export const matMetalRoof = new THREE.MeshStandardMaterial({ map: metalRoofTex.map, bumpMap: metalRoofTex.bumpMap, bumpScale: 0.05, color: 0xd6dde2, roughness: 0.4, metalness: 0.45 });
+    export const matWall = cekMat({ map: plasterA.map });
+    export const matPavWall = cekMat({ map: plasterPav.map });
+    export const matCol = cekMat({ map: plasterPav.map, color: 0xfbf1e2 });
+    export const matOrangePlinth = cekMat({ color: 0xc96a28 });
+    export const matWhiteTrim = cekMat({ map: plasterPav.map, color: 0xf4f1ea });
+    export const matMetalRoof = cekMat({ map: metalRoofTex.map, color: 0xa8b4bb });
     const flatRoofMap = metalRoofTex.map.clone(); flatRoofMap.needsUpdate = true; flatRoofMap.repeat.set(4.5, 1.15);
     const flatRoofBump = metalRoofTex.bumpMap.clone(); flatRoofBump.needsUpdate = true; flatRoofBump.repeat.set(4.5, 1.15);
-    export const matFlatRoof = new THREE.MeshStandardMaterial({ map: flatRoofMap, bumpMap: flatRoofBump, bumpScale: 0.06, color: 0xaeb6ba, roughness: 0.52, metalness: 0.38 });
-    export const matClayRoof = new THREE.MeshStandardMaterial({ map: tileMain.map, bumpMap: tileMain.bumpMap, bumpScale: 0.2, roughness: 0.78, metalness: 0.04, side: THREE.DoubleSide });
-    export const matAwningRoof = new THREE.MeshStandardMaterial({ map: tileAwning.map, bumpMap: tileAwning.bumpMap, bumpScale: 0.16, roughness: 0.76, metalness: 0.04, side: THREE.DoubleSide });
-    export const matCupolaRoof = new THREE.MeshStandardMaterial({ map: tileCupola.map, bumpMap: tileCupola.bumpMap, bumpScale: 0.16, roughness: 0.78, metalness: 0.04, side: THREE.DoubleSide });
-    export const matDarkWood = new THREE.MeshStandardMaterial({ map: woodTex.map, bumpMap: woodTex.bumpMap, bumpScale: 0.04, color: 0xd9ad84, roughness: 0.48, metalness: 0.04 });
-    export const matGlass = new THREE.MeshStandardMaterial({ map: windowTex.map, emissiveMap: windowTex.emissiveMap, emissive: 0xffdca8, emissiveIntensity: 0.03, roughness: 0.16, metalness: 0.35, envMapIntensity: 1.15 });
-    export const matRecessed = new THREE.MeshStandardMaterial({ color: 0x201b18, roughness: 0.94, metalness: 0.02 });
-    export const matConcrete = new THREE.MeshStandardMaterial({ map: concreteTex.map, bumpMap: concreteTex.bumpMap, bumpScale: 0.07, color: 0xe2d3c0, roughness: 0.92, metalness: 0.02 });
-    export const matPaver = new THREE.MeshStandardMaterial({ map: paverTex.map, bumpMap: paverTex.bumpMap, bumpScale: 0.1, roughness: 0.86, metalness: 0.02 });
-    export const matAsphalt = new THREE.MeshStandardMaterial({ map: asphaltTex.map, bumpMap: asphaltTex.bumpMap, bumpScale: 0.08, roughness: 0.82, metalness: 0.02 });
-    export const matPole = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.3, metalness: 0.6 });
+    export const matFlatRoof = cekMat({ map: flatRoofMap, color: 0x7e8a90 });
+    export const matClayRoof = cekMat({ map: tileMain.map, side: THREE.DoubleSide });
+    export const matAwningRoof = cekMat({ map: tileAwning.map, side: THREE.DoubleSide });
+    export const matCupolaRoof = cekMat({ map: tileCupola.map, side: THREE.DoubleSide });
+    export const matDarkWood = cekMat({ map: woodTex.map, color: 0xd9ad84 });
+    export const matGlass = cekMat({ map: windowTex.map, emissiveMap: windowTex.emissiveMap, emissiveIntensity: 0.03 });
+    export const matRecessed = cekMat({ color: 0x201b18 });
+    export const matConcrete = cekMat({ map: concreteTex.map, color: 0xe2d3c0 });
+    export const matPaver = cekMat({ map: paverTex.map });
+    export const matAsphalt = cekMat({ map: asphaltTex.map });
+    export const matPole = cekMat({ color: 0xe2e8f0 });
     export const matWater = new THREE.MeshStandardMaterial({ color: 0x123f46, roughness: 0.05, metalness: 0.85, transparent: true, opacity: 0.92 });
-    export const matTurf = new THREE.MeshStandardMaterial({ map: turfTex.map, bumpMap: turfTex.bumpMap, bumpScale: 0.05, color: 0x7f9a68, roughness: 0.95, metalness: 0.0, envMapIntensity: 0.35 });
-    export const matCourt = new THREE.MeshStandardMaterial({ map: courtTex.map, bumpMap: courtTex.bumpMap, bumpScale: 0.05, roughness: 0.9, metalness: 0.0 });
+    export const matTurf = cekMat({ map: turfTex.map, color: 0x7f9a68 });
+    export const matCourt = cekMat({ map: courtTex.map });
 
+    // ──────────────── HMR disposal ────────────────
+    // Exported texture containers built by textures.js ({ map, bumpMap } / { map })
+    // plus the wallConc* clones this module created. The container objects have no
+    // dispose() of their own; their inner textures are tracked/disposed here (and are
+    // also tracked by the Textures module — double dispose is harmless in three r128).
+    function dispose() {
+      const textures = [];
+      const containers = [grassTex, barkTex, foliageTex, reedTex, bambooTex];
+      for (const c of containers) {
+        if (!c) continue;
+        for (const k of Object.keys(c)) {
+          try { const t = c[k]; if (t && t.isTexture) textures.push(t); } catch (err) {}
+        }
+      }
+      for (const t of [wallConcMap, wallConcBump]) {
+        try { if (t && t.isTexture) textures.push(t); } catch (err) {}
+      }
+      const materials = [
+        matWall, matPavWall, matCol, matOrangePlinth, matWhiteTrim,
+        matMetalRoof, matFlatRoof, matClayRoof, matAwningRoof, matCupolaRoof,
+        matDarkWood, matGlass, matRecessed, matConcrete, matPaver, matAsphalt,
+        matPole, matWater, matTurf, matCourt,
+      ];
+      try { disposeMaterials(materials.filter(m => m && typeof m.dispose === 'function')); } catch (err) {}
+      const seen = new Set(textures);
+      for (const t of seen) { try { t.dispose(); } catch (err) {} }
+    }
+
+    registerHmrModule('Materials', { dispose, sharedUniforms: null });
