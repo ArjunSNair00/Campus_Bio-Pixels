@@ -5,7 +5,7 @@
 import { MOON_DIR } from './timeOfDay.js';
 import { disposeObject3D } from './hmrState.js';
 
-export const SKY = { base: 1450, top: 4300, resolution: 0.5 };
+export const SKY = { base: 1450, top: 4300, resolution: 0.75 };
 
 // Tileable 3D noise. R = Perlin-Worley (cloud body), G = Worley (cauliflower edges).
 function makeNoise(THREE) {
@@ -332,7 +332,7 @@ export function createSkyClouds(THREE, scene, sky, perf) {
     }
 
     const slow = perf && perf.scale < 0.9;
-    renderer.getDrawingBufferSize(size).multiplyScalar(slow ? SKY.resolution * 0.7 : SKY.resolution).floor();
+    renderer.getDrawingBufferSize(size).multiplyScalar(slow ? SKY.resolution * 0.85 : SKY.resolution).floor();
     if (target.width !== size.x || target.height !== size.y) target.setSize(size.x, size.y);
     renderer.setClearColor(0x000000, 0);
     renderer.setRenderTarget(target);

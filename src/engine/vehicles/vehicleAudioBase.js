@@ -501,14 +501,21 @@ class VehicleAudio {
     const p = this.preset || t;
     const T = 0.05;
 
+    // Airborne: the engine unloads, so a pinned throttle revs toward the redline
+    // on the audio side (physics rpm tracks ground speed and stays flat mid-air).
+    const airborne = !!t.airborne;
+    this._airRev = this._airRev || 0;
+    const airTarget = airborne ? Math.min(1, Math.max(0, t.throttle || 0)) : 0;
+    this._airRev += (airTarget - this._airRev) * Math.min(1, dt * 3.0);
     this._rpmSmooth += (t.rpm - this._rpmSmooth) * Math.min(1, dt * 14);
     const rpm = this._rpmSmooth;
     const redline = p.redline ?? t.redline;
+    const rpmEff = Math.min(redline, rpm + this._airRev * Math.max(0, redline - rpm) * 0.6);
     const cyl = p.cylinders ?? t.cylinders;
     const char = p.engineChar ?? t.engineChar;
     const TN = this._tuningFor(char);
     const dop = this._dop || 1;
-    const fFire = Math.max(TN.minFire, ((rpm / 60) * cyl) / 2) * dop;
+    const fFire = Math.max(TN.minFire, ((rpmEff / 60) * cyl) / 2) * dop;
     const load = t.throttle * 0.7 + t.boost * 0.3;
 
     /* engine */
@@ -521,14 +528,14 @@ class VehicleAudio {
     e.cycle.playbackRate.setTargetAtTime(Math.max(0.28, Math.min(22, (fFire / 50) * pitchMul)), now, 0.035);
     e.subGain.gain.setTargetAtTime(TN.subGain, now, 0.08);
     e.sub.frequency.setTargetAtTime(Math.max(14, fFire * TN.subMul), now, T);
-    e.lp.frequency.setTargetAtTime(TN.lpBase + rpm * TN.lpRpm + t.throttle * TN.lpThr, now, T);
+    e.lp.frequency.setTargetAtTime(TN.lpBase + rpmEff * TN.lpRpm + t.throttle * TN.lpThr, now, T);
     e.out.gain.setTargetAtTime(
       t.engineOn ? (TN.outBase + TN.outLoad * load) * gate * misfire * powerLoss : 0,
       now,
       0.03
     );
 
-    e.intakeBP.frequency.setTargetAtTime(500 + rpm * 0.5, now, T);
+    e.intakeBP.frequency.setTargetAtTime(500 + rpmEff * 0.5, now, T);
     e.intakeGain.gain.setTargetAtTime(
       t.engineOn ? t.throttle * 0.13 * (0.3 + (0.7 * rpm) / redline) : 0,
       now,
@@ -564,6 +571,7 @@ class VehicleAudio {
     /* tires */
     if (now > this._locks.squeal) {
       const g =
+        (airborne ? 0 : 1) *
         _vaClamp((t.slip - 2.2) / 9, 0, 1) * Math.min(1, t.speed / 5) * (t.handbrake ? 0.6 : 1);
       L.squeal.g.gain.setTargetAtTime(g * 0.62, now, 0.05);
       L.squealOscGain.gain.setTargetAtTime(g * 0.16, now, 0.05);
@@ -573,6 +581,7 @@ class VehicleAudio {
     /* brake pad squeal — strongest at low speed, high pedal */
     if (now > this._locks.brake) {
       const g =
+        (airborne ? 0 : 1) *
         t.brake *
         Math.max(0, 1 - t.speed / 22) *
         Math.min(1, t.speed / 3) *
@@ -581,7 +590,7 @@ class VehicleAudio {
     }
 
     /* handbrake rear-lock scrub */
-    L.handScrub.g.gain.setTargetAtTime(t.handbrake ? Math.min(1, t.speed / 9) * 0.45 : 0, now, 0.05);
+    L.handScrub.g.gain.setTargetAtTime(!airborne && t.handbrake ? Math.min(1, t.speed / 9) * 0.45 : 0, now, 0.05);
     L.handScrub.f.frequency.setTargetAtTime(340 + t.speed * 7, now, 0.12);
 
     /* wind & road */
@@ -590,12 +599,12 @@ class VehicleAudio {
       L.wind.f.frequency.setTargetAtTime(400 + t.speed * 24, now, 0.12);
     }
     L.road.g.gain.setTargetAtTime(
-      Math.min(1, t.speed / 60) * 0.16 * (0.4 + t.roughness),
+      airborne ? 0 : Math.min(1, t.speed / 60) * 0.16 * (0.4 + t.roughness),
       now,
       0.12
     );
     L.gravel.g.gain.setTargetAtTime(
-      t.roughness > 0.5 ? Math.min(1, t.speed / 22) * 0.3 * t.roughness : 0,
+      !airborne && t.roughness > 0.5 ? Math.min(1, t.speed / 22) * 0.3 * t.roughness : 0,
       now,
       0.12
     );

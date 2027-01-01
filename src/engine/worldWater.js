@@ -31,6 +31,12 @@ export const worldWaterUniforms = {
   uHeadStrength: cekHeadlightUniforms.uHeadStrength,
   uHeadCosInner: cekHeadlightUniforms.uHeadCosInner,
   uHeadCosOuter: cekHeadlightUniforms.uHeadCosOuter,
+  uTrafPos: cekHeadlightUniforms.uTrafPos,
+  uTrafDir: cekHeadlightUniforms.uTrafDir,
+  uTrafRange: cekHeadlightUniforms.uTrafRange,
+  uTrafStrength: cekHeadlightUniforms.uTrafStrength,
+  uTrafCosInner: cekHeadlightUniforms.uTrafCosInner,
+  uTrafCosOuter: cekHeadlightUniforms.uTrafCosOuter,
 };
 
 const waterVert = `

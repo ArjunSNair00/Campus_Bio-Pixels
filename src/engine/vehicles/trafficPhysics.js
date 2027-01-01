@@ -172,7 +172,7 @@ function updateTrafficRigidBodies(dt) {
       rb.vy -= 14.5 * dt;
       oc.mesh.position.y += rb.vy * dt;
     }
-    const gy = height(oc.mesh.position.x, oc.mesh.position.z) + 0.05;
+    const gy = height(oc.mesh.position.x, oc.mesh.position.z);
     if (oc.mesh.position.y <= gy) {
       oc.mesh.position.y = gy;
       if (rb.vy < -2.0) {
@@ -333,6 +333,85 @@ export function clearExhaustFX() {
 
 // === TIRE SMOKE & SKIDMARK FX ===
 const tireSmokes = [], skidMarks = [], MAX_SKIDS = 180;
+// === SPARK FX (metal scraping walls / body dragging on the ground) ===
+const sparks = [], MAX_SPARKS = 260;
+const _sparkPos = new Float32Array(MAX_SPARKS * 3);
+const _sparkCol = new Float32Array(MAX_SPARKS * 3);
+const _sparkGeo = new THREE.BufferGeometry();
+_sparkGeo.setAttribute('position', new THREE.BufferAttribute(_sparkPos, 3));
+_sparkGeo.setAttribute('color', new THREE.BufferAttribute(_sparkCol, 3));
+_sparkGeo.setDrawRange(0, 0);
+const _sparkTex = (() => {
+  const c = document.createElement('canvas'); c.width = c.height = 32;
+  const g = c.getContext('2d');
+  const gr = g.createRadialGradient(16, 16, 0, 16, 16, 16);
+  gr.addColorStop(0, 'rgba(255,255,235,1)');
+  gr.addColorStop(0.28, 'rgba(255,215,110,0.95)');
+  gr.addColorStop(0.65, 'rgba(255,130,25,0.55)');
+  gr.addColorStop(1, 'rgba(255,70,0,0)');
+  g.fillStyle = gr; g.fillRect(0, 0, 32, 32);
+  return new THREE.CanvasTexture(c);
+})();
+const _sparkMat = new THREE.PointsMaterial({
+  size: 0.17, map: _sparkTex, vertexColors: true, transparent: true, opacity: 1,
+  blending: THREE.AdditiveBlending, depthWrite: false, sizeAttenuation: true,
+});
+let _sparkPoints = null;
+function _ensureSparkPoints(scene) {
+  if (!_sparkPoints) {
+    _sparkPoints = new THREE.Points(_sparkGeo, _sparkMat);
+    _sparkPoints.frustumCulled = false; _sparkPoints.renderOrder = 6;
+  }
+  if (_sparkPoints.parent !== scene) scene.add(_sparkPoints);
+  return _sparkPoints;
+}
+function spawnSparks(wx, wy, wz, count = 2, intensity = 1, baseVx = 0, baseVy = 0, baseVz = 0) {
+  const scene = _world.scene;
+  if (!scene) return;
+  _ensureSparkPoints(scene);
+  const iv = Math.max(0.15, Math.min(1.5, intensity || 1));
+  for (let i = 0; i < count; i++) {
+    if (sparks.length >= MAX_SPARKS) sparks.shift();
+    const kick = 2.0 + iv * 4.2;
+    sparks.push({
+      x: wx + (Math.random() - 0.5) * 0.16,
+      y: wy + Math.random() * 0.12,
+      z: wz + (Math.random() - 0.5) * 0.16,
+      vx: baseVx * 0.38 + (Math.random() - 0.5) * kick,
+      vy: baseVy * 0.25 + 0.7 + Math.random() * (1.6 + iv * 2.4),
+      vz: baseVz * 0.38 + (Math.random() - 0.5) * kick,
+      age: 0, life: (0.18 + Math.random() * 0.38) * (0.75 + iv * 0.4),
+      r: 1.0, g: 0.68 + Math.random() * 0.27, b: 0.22 + Math.random() * 0.35,
+    });
+  }
+}
+function updateSparkFX(dt) {
+  const scene = _world.scene;
+  if (!scene) return;
+  if (sparks.length === 0) {
+    if (_sparkGeo.drawRange.count !== 0) _sparkGeo.setDrawRange(0, 0);
+    return;
+  }
+  for (let i = sparks.length - 1; i >= 0; i--) {
+    const s = sparks[i];
+    s.age += dt;
+    if (s.age >= s.life) { sparks.splice(i, 1); continue; }
+    s.vy -= 11.0 * dt;
+    s.vx *= 1 - 0.6 * dt; s.vz *= 1 - 0.6 * dt;
+    s.x += s.vx * dt; s.y += s.vy * dt; s.z += s.vz * dt;
+  }
+  const n = sparks.length;
+  for (let i = 0; i < n; i++) {
+    const s = sparks[i];
+    const t = 1 - s.age / s.life, f = t * t;
+    _sparkPos[i * 3] = s.x; _sparkPos[i * 3 + 1] = s.y; _sparkPos[i * 3 + 2] = s.z;
+    _sparkCol[i * 3] = s.r * f; _sparkCol[i * 3 + 1] = s.g * f; _sparkCol[i * 3 + 2] = s.b * f;
+  }
+  _sparkGeo.setDrawRange(0, n);
+  _sparkGeo.attributes.position.needsUpdate = true;
+  _sparkGeo.attributes.color.needsUpdate = true;
+  if (!_sparkPoints) _ensureSparkPoints(scene);
+}
 const _smokeTex = (() => {
   const c = document.createElement('canvas'); c.width = c.height = 64; const g = c.getContext('2d');
   const gr = g.createRadialGradient(32,32,2,32,32,30);
@@ -412,6 +491,7 @@ function updateTireFX(dt) {
     const t = s.age / s.life; s.sp.position.x += s.vx*dt; s.sp.position.y += s.vy*dt; s.sp.position.z += s.vz*dt;
     const sc = s.sz + t * 2.1; s.sp.scale.set(sc, sc, 1); s.sp.material.opacity = (1 - t) * 0.34;
   }
+  updateSparkFX(dt);
 }
 
 
@@ -431,6 +511,11 @@ export function clearTireFX() {
     try { if (s.sp.material) s.sp.material.userData.inUse = false; } catch (e) {}
   }
   for (const k of Object.keys(_ribbonPrev)) delete _ribbonPrev[k];
+  sparks.length = 0; _sparkGeo.setDrawRange(0, 0);
+  if (_sparkPoints) {
+    try { if (_sparkPoints.parent) _sparkPoints.parent.remove(_sparkPoints); } catch (_) {}
+    _sparkPoints = null;
+  }
 }
 
 export {
@@ -442,6 +527,7 @@ export {
   spawnSkidRibbon,
   clearSkidRibbon,
   spawnTireSmoke,
+  spawnSparks,
   spawnSkidMark,
   updateTireFX,
   updateExhaustFX,

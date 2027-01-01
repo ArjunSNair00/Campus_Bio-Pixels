@@ -409,10 +409,11 @@ class AutoAudio {
     const slip = _aaClamp(tel.slip ?? 0, 0, 1);
     const moving = Math.min(1, speed / 6);
 
+    const airMul = tel.airborne ? 0 : 1;
     const lock = handbrake ? moving : _aaClamp((brake - 0.8) / 0.2, 0, 1) * _aaClamp((speed - 3) / 6, 0, 1);
     // slip arrives normalised: 0 in normal cornering, > 0 only once actually sliding
     const drift = slip * moving;
-    const skid = Math.max(lock, drift);
+    const skid = Math.max(lock, drift) * airMul;
 
     // brake = metallic drum scrape (shoe + creak), no rubber song while grip holds;
     // skid  = rubber scrub + singing squeals
@@ -589,6 +590,14 @@ class AutoAudio {
     if (sinceCatch >= 0 && sinceCatch < 2) {
       targetRpm = Math.max(targetRpm, 1100 + 1600 * Math.exp(-sinceCatch / 0.45));
     }
+    // Mid-air the engine unloads: a pinned throttle flares revs toward the
+    // redline (physics rpm tracks ground speed and stays flat off the ground).
+    const airborne = !!tel.airborne;
+    this._airRev = this._airRev || 0;
+    const airTarget = airborne ? Math.min(1, Math.max(0, tel.throttle ?? 0)) : 0;
+    this._airRev += (airTarget - this._airRev) * Math.min(1, dt * 2.6);
+    const redlineA = tel.redline ?? 4500;
+    targetRpm = Math.min(redlineA, targetRpm + this._airRev * Math.max(0, redlineA - targetRpm) * 0.6);
     this._rpmSmooth += (targetRpm - this._rpmSmooth) * Math.min(1, dt * 16);
     const rpm = this._rpmSmooth;
     const throttle = _aaClamp(tel.throttle ?? 0, 0, 1);
@@ -627,7 +636,7 @@ class AutoAudio {
 
     // 3. Tappets and body rattle: brighter when moving or on rough road
     const r = this._modules.rattle;
-    const road = roughness * Math.min(1, speed / 4);
+    const road = airborne ? 0 : roughness * Math.min(1, speed / 4);
     const moving = Math.min(1, speed / 5);
     r.out.gain.setTargetAtTime(
       engineOn ? 0.08 + moving * 0.35 + road * 0.25 : road * 0.2, now, 0.08
@@ -640,7 +649,7 @@ class AutoAudio {
     d.whineBp.frequency.setTargetAtTime((640 + speed * 95) * this._dop, now, 0.05);
     d.whineGain.gain.setTargetAtTime(speedNorm * 0.05, now, 0.06);
     d.tireLp.frequency.setTargetAtTime(240 + speed * 38 + roughness * 420, now, 0.08);
-    d.tireGain.gain.setTargetAtTime(speedNorm * (0.08 + roughness * 0.14), now, 0.08);
+    d.tireGain.gain.setTargetAtTime(airborne ? 0 : speedNorm * (0.08 + roughness * 0.14), now, 0.08);
   }
 
   /* ---------- one-shots and horn ---------- */

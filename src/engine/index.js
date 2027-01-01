@@ -65,6 +65,11 @@ if (import.meta.hot) {
 }
 
 export function startCampusEngine() {
+  // Pre-compile main-scene materials (shaders/PBR programs) once up front so
+  // the first rendered frames don't hitch on shader compilation. Runs after all
+  // module side-effect imports (materials/geometries exist) and before the loop
+  // starts; failures are non-fatal.
+  try { renderer.compile(scene, camera); } catch (err) { console.warn('[Campus] renderer.compile failed', err); }
   startCampusLoop();
   return {
     // The campus currently lives for the lifetime of the page. Kept as a

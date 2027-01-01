@@ -40,7 +40,7 @@ const _VH_VEH_MODS = {
     torqueScale: 1.0, brakeScale: 1.0, gripScale: 1.0, topScale: 1.0, steerScale: 1.0,
     gears: [3.25, 2.08, 1.42, 1.08, 0.86], redline: 6800, idleRpm: 800,
     engineChar: 'i4', cylinders: 4, horn: 'sedan', airBrakes: false, turboMul: 1.0,
-    leanMode: false, fpOffset: [-0.14, 1.09, 0.34], camDist: 6.8, camH: 2.4,
+    leanMode: false, cgH: 0.58, box: [2.05, 1.5, 0.87], fpOffset: [-0.14, 1.09, 0.34], camDist: 6.8, camH: 2.4,
     rearSkidZ: [-0.72, 0.72], rearSkidX: -1.18,
   },
   bus: {
@@ -48,7 +48,7 @@ const _VH_VEH_MODS = {
     torqueScale: 5.2, brakeScale: 4.0, gripScale: 0.85, topScale: 0.82, steerScale: 0.78,
     gears: [4.4, 2.8, 1.9, 1.35, 1.0], redline: 2400, idleRpm: 620,
     engineChar: 'diesel', cylinders: 6, horn: 'bus', airBrakes: true, turboMul: 1.6,
-    leanMode: false, fpOffset: [3.86, 2.26, 0.68], camDist: 10.5, camH: 3.6,
+    leanMode: false, cgH: 1.12, box: [4.8, 2.75, 1.25], fpOffset: [3.86, 2.26, 0.68], camDist: 10.5, camH: 3.6,
     rearSkidZ: [-0.95, 0.95], rearSkidX: -2.95,
   },
   auto: {
@@ -56,7 +56,7 @@ const _VH_VEH_MODS = {
     torqueScale: 0.24, brakeScale: 0.38, gripScale: 0.88, topScale: 0.48, steerScale: 1.15,
     gears: [3.4, 2.1, 1.44, 1.12, 0.90], redline: 5400, idleRpm: 1000,
     engineChar: 'thump', cylinders: 1, horn: 'auto', airBrakes: false, turboMul: 0.0,
-    leanMode: false, fpOffset: [-0.12, 1.32, 0.0], camDist: 5.6, camH: 2.1,
+    leanMode: false, cgH: 0.78, box: [1.35, 1.55, 0.72], fpOffset: [-0.12, 1.32, 0.0], camDist: 5.6, camH: 2.1,
     rearSkidZ: [-0.52, 0.52], rearSkidX: -0.78,
   },
   bike: {
@@ -64,7 +64,7 @@ const _VH_VEH_MODS = {
     torqueScale: 0.19, brakeScale: 0.32, gripScale: 1.08, topScale: 1.04, steerScale: 1.08,
     gears: [2.85, 1.95, 1.45, 1.16, 0.96], redline: 8200, idleRpm: 1200,
     engineChar: 'thump', cylinders: 1, horn: 'bike', airBrakes: false, turboMul: 0.0,
-    leanMode: true, fpOffset: [-0.18, 1.24, 0.0], camDist: 5.0, camH: 1.9,
+    leanMode: true, cgH: 0.55, box: [0.95, 1.1, 0.35], fpOffset: [-0.18, 1.24, 0.0], camDist: 5.0, camH: 1.9,
     rearSkidZ: [0.0], rearSkidX: -0.72,
   },
 };
@@ -93,7 +93,12 @@ class VehicleHandling {
     this.pitch = 0; this.roll = 0; this.pitchVel = 0; this.rollVel = 0;
     this.slopePitch = 0; this.slopeRoll = 0; this.inertiaY = 2400;
     this.wheelComp = [0,0,0,0]; this.wheelCompPrev = [0,0,0,0]; this.wheelLoad = [0,0,0,0];
-    this.wheelGrounded = [true,true,true,true]; this.groundedCount = 4; this.wasAirborne = false;
+    this.wheelGrounded = [true,true,true,true]; this.groundedCount = 4; this.wasAirborne = false; this.rolledOver = false;
+    this.scraping = false; this.scrapePower = 0; this.scrapeX = 0; this.scrapeY = 0; this.scrapeZ = 0; this.latTireAccel = 0;
+    this.scrapeNx = 0; this.scrapeNz = 0;
+    this.prevLift = 0; this.currLift = 0;
+    this._liftEuler = new THREE.Euler(0, 0, 0, 'YXZ'); this._liftQuat = new THREE.Quaternion(); this._liftV = new THREE.Vector3();
+    this._boxCorners = [];
     this.steerAngle = 0; this.throttle = 0; this.brake = 0; this.handbrake = false;
     this._hbRecovery = 1.0; this.gear = 0; this.gearLabel = 'N';
     this.rpm = this.vMod.idleRpm; this.boost = 0; this.shiftTimer = 0;
@@ -114,7 +119,9 @@ class VehicleHandling {
     this.vel.set(0,0,0); this.yawRate = 0; this.pitch = 0; this.roll = 0; this.pitchVel = 0; this.rollVel = 0;
     this.steerAngle = 0; this.gear = 0; this.gearLabel = 'N'; this.rpm = this.vMod.idleRpm;
     this.boost = 0; this.shiftTimer = 0; this._hbRecovery = 1.0; this._accum = 0;
-    this.isSkidding = false; this.wasAirborne = false; this._recomputeInertia();
+    this.isSkidding = false; this.wasAirborne = false; this.rolledOver = false;
+    this.scraping = false; this.scrapePower = 0; this.prevLift = 0; this.currLift = 0;
+    this._recomputeInertia();
   }
   _recomputeInertia() {
     const m = this.preset.mass * this.vMod.massScale, L = this.vMod.wb * 1.45, W = Math.max(0.55, this.vMod.tw) * 1.1;
@@ -126,6 +133,12 @@ class VehicleHandling {
     hps[1][0] = hWB; hps[1][1] = hTW;
     hps[2][0] = -hWB; hps[2][1] = -hTW;
     hps[3][0] = -hWB; hps[3][1] = hTW;
+    // 8 body-box corners (used for rollover lift so tyres never sink into ground
+    // and for locating the low contact point while scraping).
+    const b = this.vMod.box || [2.0, 1.5, 0.85];
+    this._boxCorners.length = 0;
+    for (const sx of [-1, 1]) for (const sy of [0, 1]) for (const sz of [-1, 1])
+      this._boxCorners.push(new THREE.Vector3(sx * b[0], sy * b[1], sz * b[2]));
   }
   setPreset(key) {
     if (!HANDLING_PRESETS[key]) return this.presetKey;
@@ -133,18 +146,19 @@ class VehicleHandling {
   }
   togglePreset() { return this.setPreset(this.presetKey === 'GTA4_HEAVY' ? 'GTA6_MODERN' : 'GTA4_HEAVY'); }
   teleport(x, z, yaw = this.yaw) {
-    this.pos.set(x, this.heightFn(x, z) + 0.05, z); this.vel.set(0,0,0);
+    this.pos.set(x, this.heightFn(x, z), z); this.vel.set(0,0,0);
     this.yaw = yaw; this.yawRate = 0; this.pitch = 0; this.roll = 0; this.pitchVel = 0; this.rollVel = 0;
+    this.vel.y = 0; this.rolledOver = false; this.scraping = false; this.scrapePower = 0;
     this._syncMesh();
   }
   drainEvents() { const e = this.events; this.events = []; return e; }
   // Scratch result — _step() consumes it synchronously per wheel, no copies escape.
   _sampleGroundAt(wx, wz, rayStartY) {
     const out = _gndResult;
-    let bestY = this.heightFn(wx, wz) + 0.05;
+    let bestY = this.heightFn(wx, wz);
     for (let i = 0; i < this.walkableZones.length; i++) {
       const z = this.walkableZones[i];
-      if (wx >= z.minX && wx <= z.maxX && wz >= z.minZ && wz <= z.maxZ) bestY = Math.max(bestY, z.getY(wx, wz) + 0.05);
+      if (wx >= z.minX && wx <= z.maxX && wz >= z.minZ && wz <= z.maxZ) bestY = Math.max(bestY, z.getY(wx, wz));
     }
     const eps = 0.65;
     const hx = this.heightFn(wx + eps, wz) - this.heightFn(wx - eps, wz);
@@ -156,7 +170,7 @@ class VehicleHandling {
       this._rc.near = 0.01; this._rc.far = 3.2;
       const hits = this._rc.intersectObjects(this.raycastTargets, false);
       if (hits.length > 0 && hits[0].point.y > bestY - 0.02 && hits[0].point.y <= rayStartY) {
-        bestY = hits[0].point.y + 0.04;
+        bestY = hits[0].point.y;
         if (hits[0].face) {
           this._tmpN.copy(hits[0].face.normal).transformDirection(hits[0].object.matrixWorld).normalize();
           nx = this._tmpN.x; ny = this._tmpN.y; nz = this._tmpN.z;
@@ -177,21 +191,43 @@ class VehicleHandling {
     while (this._accum >= this.fixedDt && steps < 6) {
       this.prevPos.copy(this.currPos);
       this.prevQuat.copy(this.currQuat);
+      this.prevLift = this.currLift;
       this._step(this.fixedDt, input);
       this.currPos.copy(this.pos);
-      this._targetEuler.set(this.slopeRoll + this.roll, -this.yaw, this.slopePitch + this.pitch, 'YXZ');
+      // Convention: roll > 0 = body leans right (Euler X positive); slopeRoll
+      // is the terrain's rise toward local right, so it subtracts.
+      this._targetEuler.set(this.roll - this.slopeRoll, -this.yaw, this.slopePitch + this.pitch, 'YXZ');
       this.currQuat.setFromEuler(this._targetEuler);
+      this.currLift = this._visualLift();
       this._accum -= this.fixedDt;
       steps++;
     }
     const alpha = Math.max(0, Math.min(1, this._accum / this.fixedDt));
     this.mesh.position.lerpVectors(this.prevPos, this.currPos, alpha);
+    this.mesh.position.y += this.prevLift + (this.currLift - this.prevLift) * alpha;
     this.mesh.quaternion.slerpQuaternions(this.prevQuat, this.currQuat, alpha);
+  }
+  // Vertical lift applied to the visual mesh (not the physics pos) so that
+  // tilting/rolling the rigid model around its ground-level origin never pushes
+  // the low-side wheels or the body shell below the terrain.
+  _visualLift() {
+    if (this.vMod.leanMode) return 0;
+    const corners = this._boxCorners;
+    if (!corners || corners.length === 0) return 0;
+    this._liftEuler.set(this.roll, 0, this.pitch, 'YXZ');
+    this._liftQuat.setFromEuler(this._liftEuler);
+    let minY = 0;
+    for (let i = 0; i < corners.length; i++) {
+      this._liftV.copy(corners[i]).applyQuaternion(this._liftQuat);
+      if (this._liftV.y < minY) minY = this._liftV.y;
+    }
+    return -minY;
   }
   _step(dt, input) {
     const p = this.preset, vm = this.vMod, m = p.mass * vm.massScale, g = 9.81;
     const wb = vm.wb, wr = vm.wr, redline = vm.redline, idleRpm = vm.idleRpm;
     const hWB = wb * 0.5; // half wheelbase — used by the lateral-grip/slip-angle block below
+    this.scraping = false; this.scrapePower = 0;
     const rawT = Math.max(0, Math.min(1, input.throttle || 0));
     const rawB = Math.max(0, Math.min(1, input.brake || 0));
     const rawS = Math.max(-1, Math.min(1, input.steer || 0));
@@ -219,35 +255,74 @@ class VehicleHandling {
     this.steerAngle += (targetSteer - this.steerAngle) * Math.min(1, dt * (Math.abs(rawS) > 0.01 ? p.steerInRate : p.steerReturnRate));
 
     const hps = this._hps;
-    let avgY = 0, avgNx = 0, avgNy = 0, avgNz = 0; this.groundedCount = 0;
+    // Per-wheel ground sampling + unilateral contact constraint.
+    // Each wheel is checked against the terrain directly beneath it. A wheel
+    // in reach (gap <= contactEps) applies a rigid non-penetration constraint:
+    // the body is held at the contact plane and its velocity is projected onto
+    // the terrain tangent (only the into-ground normal component is removed).
+    // That follows slopes smoothly with no fake lift, and because the contact
+    // is unilateral, crests/ramps keep their upward velocity (launch) and
+    // cliff edges simply have no ground beneath them (freefall).
+    let avgNx = 0, avgNy = 0, avgNz = 0;
+    let avgHitY = 0;
+    const CONTACT_EPS = 0.10;
+    const kSusp = p.springStiffness;
     for (let i = 0; i < 4; i++) {
       const wx = this.pos.x + fx * hps[i][0] + rx * hps[i][1], wz = this.pos.z + fz * hps[i][0] + rz * hps[i][1];
       const hit = this._sampleGroundAt(wx, wz, this.pos.y + p.restLength + 0.8);
-      avgY += hit.y; avgNx += hit.nx; avgNy += hit.ny; avgNz += hit.nz;
-      const dist = (this.pos.y + p.restLength) - hit.y;
+      const gap = this.pos.y - hit.y;             // + above ground, - penetrated
       this.wheelCompPrev[i] = this.wheelComp[i];
-      this.wheelComp[i] = Math.max(0, Math.min(p.restLength, p.restLength - dist));
-      this.wheelGrounded[i] = dist <= p.restLength + 0.06;
-      if (this.wheelGrounded[i]) this.groundedCount++;
+      this.wheelComp[i] = Math.max(0, Math.min(p.restLength, -gap));
+      avgHitY += hit.y; avgNx += hit.nx; avgNy += hit.ny; avgNz += hit.nz;
     }
-    avgY *= 0.25; const invN = 1 / (Math.hypot(avgNx, avgNy, avgNz) || 1);
+    // Ground plane fitted through all four wheel samples: on a slope the wheel
+    // heights differ, so contact is judged against the plane at the body centre.
+    avgHitY *= 0.25;
+    const invN = 1 / (Math.hypot(avgNx, avgNy, avgNz) || 1);
     avgNx *= invN; avgNy *= invN; avgNz *= invN;
+    const contactCount = this.pos.y <= avgHitY + CONTACT_EPS ? 4 : 0;
+    for (let i = 0; i < 4; i++) {
+      const on = contactCount > 0;
+      this.wheelGrounded[i] = on;
+      // Static wheel load (for grip/telemetry only; vertical motion is the
+      // constraint below, not a spring push that would launch the car).
+      this.wheelLoad[i] = on ? m * g * 0.25 : 0;
+    }
+    this.groundedCount = contactCount;
     const tgtSP = Math.atan2(-(avgNx * fx + avgNz * fz), Math.max(0.25, avgNy));
     const tgtSR = Math.atan2(-(avgNx * rx + avgNz * rz), Math.max(0.25, avgNy));
-    if (this.pos.y <= avgY + 0.04 && this.vel.y <= 0.8) {
-      if (this.wasAirborne && this.vel.y < -2.6) {
-        const lp = Math.min(1, Math.abs(this.vel.y) / 10);
-        this.pitchVel -= lp * 0.85; this.events.push({ type: 'impact', power: lp * 0.55 });
-        if (this.onCrash) this.onCrash(lp * 0.45);
+    // Gravity always applies to vertical velocity first.
+    const vyBefore = this.vel.y;
+    this.vel.y -= g * dt;
+    this.pos.y += this.vel.y * dt;
+    // Contact constraint: a wheel is truly on the ground if it is within reach
+    // AND the body is not pulling away from the surface along the normal.
+    const vn = this.vel.x * avgNx + this.vel.y * avgNy + this.vel.z * avgNz;
+    const touching = contactCount > 0 && (this.pos.y <= avgHitY + CONTACT_EPS) && vn <= 0.9;
+    if (touching) {
+      // Seat the body exactly on the contact plane: tyre bottoms touch the
+      // ground (no hover) and can never sink below it.
+      this.pos.y = avgHitY;
+      if (vn < 0) {
+        // Inelastic normal response: remove only the into-ground component,
+        // preserving tangential momentum (so downhill speed keeps building).
+        this.vel.x -= vn * avgNx; this.vel.y -= vn * avgNy; this.vel.z -= vn * avgNz;
       }
-      this.wasAirborne = false; this.pos.y = avgY;
-      const rVy = -tgtSP * Math.max(0, vF);
-      this.vel.y = Math.max(0, rVy > this.vel.y + 1.2 ? rVy : 0);
+      // Wheel-load compression for landing feedback (purely cosmetic/audio).
+      if (this.wasAirborne && vyBefore < -2.6) {
+        const lp = Math.min(1, Math.abs(vyBefore) / 10);
+        this.pitchVel -= lp * 0.9; this.events.push({ type: 'impact', power: lp * 0.55 });
+        if (this.onCrash) this.onCrash(lp * 0.45);
+        // Landing askew on a slope preserves the body's attitude and pushes
+        // it over sideways/nose-down — enough to flip on bad landings.
+        this.rollVel += (-tgtSR - this.roll) * lp * 1.5;
+        this.pitchVel += (-tgtSP - this.pitch) * lp * 1.0;
+      }
+      this.wasAirborne = false;
       this.slopePitch += (tgtSP - this.slopePitch) * Math.min(1, dt * p.normalAlignRate);
       this.slopeRoll += (tgtSR - this.slopeRoll) * Math.min(1, dt * p.normalAlignRate);
     } else {
-      this.wasAirborne = true; this.vel.y -= g * dt; this.pos.y += this.vel.y * dt;
-      if (this.pos.y < avgY) { this.pos.y = avgY; this.vel.y = 0; this.wasAirborne = false; }
+      this.wasAirborne = true;
       this.slopePitch *= Math.exp(-p.airStabilize * dt); this.slopeRoll *= Math.exp(-p.airStabilize * dt);
     }
 
@@ -271,7 +346,7 @@ class VehicleHandling {
 
     const prevVF = vF, prevVL = vL;
     let fLong = 0;
-    if (!this.wasAirborne) {
+    if (!this.wasAirborne && !this.rolledOver) {
       const top = p.topSpeed * vm.topScale;
       const revMax = vm.engineChar === 'diesel' ? -7 : -12;
       if (vF < -0.15) {
@@ -293,6 +368,8 @@ class VehicleHandling {
       const dragScale = (this.handbrake && Math.abs(vL) > 1.2) ? 0.35 : 1.0;
       fLong -= p.rollingResist * dragScale * vm.massScale * Math.sign(vF) * Math.min(1, Math.abs(vF));
       fLong -= p.dragCoeff * vm.massScale * 0.7 * vF * Math.abs(vF);
+      // Gravity along the slope: real downhill acceleration, uphill drag.
+      fLong -= m * g * Math.sin(tgtSP);
     }
 
     const wtLong = (m * (fLong / m) * p.cgHeight) / wb;
@@ -306,7 +383,7 @@ class VehicleHandling {
     const muR = p.rearGrip * vm.gripScale * Math.max(0.65, Math.min(1.25, 1 - p.loadSensitivity * (rLoad / sR - 1))) * hbFactor;
 
     let yawT = 0, fLat = 0;
-    if (!this.wasAirborne) {
+    if (!this.wasAirborne && !this.rolledOver) {
       const vSafe = Math.max(1.2, Math.abs(vF));
       const aF = Math.atan2(vL + this.yawRate * hWB, vSafe) - this.steerAngle * Math.sign(vF || 1);
       const aR = Math.atan2(vL - this.yawRate * hWB, vSafe);
@@ -322,10 +399,12 @@ class VehicleHandling {
       const bYaw = (vF / wb) * Math.tan(this.steerAngle);
       if (speedAbs < 6.5 && !this.handbrake) { const kl = 1 - speedAbs / 6.5; this.yawRate = this.yawRate * (1 - kl) + bYaw * kl; }
       else this.yawRate += (yawT / this.inertiaY) * dt;
+      fLat -= m * g * Math.sin(tgtSR);
+      this.latTireAccel = fLat / m;
       vF += (fLong / m) * dt; vL += (fLat / m) * dt;
       vL *= Math.exp(-(((muF + muR) * 0.5) * (this.handbrake ? 0.50 : 3.0 * (1 / p.lateralDriftBias))) * dt);
       if (Math.abs(vF) < 0.06 && this.throttle < 0.05 && this.brake < 0.05) vF = 0;
-    } else this.yawRate *= Math.exp(-p.airStabilize * dt);
+    } else { this.yawRate *= Math.exp(-p.airStabilize * dt); this.latTireAccel = 0; }
 
     const maxYaw = vm.engineChar === 'diesel' ? 1.25 : vm.leanMode ? 2.4 : 1.95;
     this.yawRate = Math.max(-maxYaw, Math.min(maxYaw, this.yawRate));
@@ -335,11 +414,39 @@ class VehicleHandling {
     const nextX = this.pos.x + nextVx * dt, nextZ = this.pos.z + nextVz * dt;
 
     let blocked = false;
-    if (Math.abs(nextX) >= 735 || Math.abs(nextZ) >= 735 || (this.collisionCheck && this.collisionCheck(nextX, nextZ, vm.colRadius))) {
+    const outOfBounds = Math.abs(nextX) >= 735 || Math.abs(nextZ) >= 735;
+    if (outOfBounds || (this.collisionCheck && this.collisionCheck(nextX, nextZ, vm.colRadius))) {
       blocked = true;
       const spd = Math.hypot(nextVx, nextVz);
-      if (spd > 2.4) { this.events.push({ type: 'impact', power: Math.min(1, spd / 16) }); if (this.onCrash) this.onCrash(Math.min(1, spd / 14)); }
-      this.vel.x = -nextVx * 0.28; this.vel.z = -nextVz * 0.28;
+      // Glancing contact: slide along the obstacle instead of dead-stopping,
+      // and flag continuous scraping (sparks + grinding sound read this state).
+      let slideAxis = 0;
+      if (!outOfBounds && this.collisionCheck) {
+        const okX = !this.collisionCheck(nextX, this.pos.z, vm.colRadius);
+        const okZ = !this.collisionCheck(this.pos.x, nextZ, vm.colRadius);
+        if (okX && okZ && Math.abs(nextVx) > 0.04 && Math.abs(nextVz) > 0.04)
+          slideAxis = Math.abs(nextVx) >= Math.abs(nextVz) ? 1 : 2;
+        else if (okX && Math.abs(nextVx) > 0.04) slideAxis = 1;
+        else if (okZ && Math.abs(nextVz) > 0.04) slideAxis = 2;
+      }
+      if (slideAxis === 1) {
+        this.pos.x = nextX; this.vel.x = nextVx; this.vel.z = 0;
+        const side = nextVz >= 0 ? 1 : -1; // obstacle lies on that local side
+        this.scraping = spd > 1.4; this.scrapePower = Math.min(1, spd / 12);
+        this.scrapeNx = 0; this.scrapeNz = -side;
+        this.scrapeX = this.pos.x; this.scrapeZ = this.pos.z + side * vm.colRadius;
+        this.scrapeY = this.pos.y + 0.42;
+      } else if (slideAxis === 2) {
+        this.pos.z = nextZ; this.vel.z = nextVz; this.vel.x = 0;
+        const side = nextVx >= 0 ? 1 : -1;
+        this.scraping = spd > 1.4; this.scrapePower = Math.min(1, spd / 12);
+        this.scrapeNx = -side; this.scrapeNz = 0;
+        this.scrapeX = this.pos.x + side * vm.colRadius; this.scrapeZ = this.pos.z;
+        this.scrapeY = this.pos.y + 0.42;
+      } else {
+        if (spd > 2.4) { this.events.push({ type: 'impact', power: Math.min(1, spd / 16) }); if (this.onCrash) this.onCrash(Math.min(1, spd / 14)); }
+        this.vel.x = -nextVx * 0.28; this.vel.z = -nextVz * 0.28;
+      }
     } else {
       const ram = resolveTrafficRammingCCD(this, nextX, nextZ, nextVx, nextVz, dt);
       if (ram.hitAny) {
@@ -366,14 +473,75 @@ class VehicleHandling {
     this.accelLong = (vF - prevVF) / dt; this.accelLat = (vL - prevVL) / dt + this.yawRate * vF;
     this.forwardSpeed = vF; this.lateralSpeed = vL; this.speed = Math.hypot(this.vel.x, this.vel.z);
 
-    const tPitch = Math.max(-p.maxPitchAngle, Math.min(p.maxPitchAngle, this.accelLong * (vm.leanMode ? 0.011 : 0.0085)));
-    const tRoll = vm.leanMode
-      ? Math.max(-0.52, Math.min(0.52, this.steerAngle * Math.min(1, speedAbs / 10) * 1.15))
-      : Math.max(-p.maxRollAngle, Math.min(p.maxRollAngle, -this.accelLat * 0.0082));
-    this.pitchVel += ((tPitch - this.pitch) * p.pitchResponse * p.pitchResponse - this.pitchVel * p.pitchResponse * (this.presetKey === 'GTA4_HEAVY' ? 1.18 : 1.72)) * dt;
-    this.pitch += this.pitchVel * dt;
-    this.rollVel += ((tRoll - this.roll) * p.rollResponse * p.rollResponse - this.rollVel * p.rollResponse * (this.presetKey === 'GTA4_HEAVY' ? 1.12 : 1.68)) * dt;
-    this.roll += this.rollVel * dt;
+    // Body tilt dynamics: real pitch/roll angular DOFs (not clamp-quantised),
+    // driven by tyre/brake/accel torque at CG height, suspension restoring
+    // torque and gravity. Past the tipping angle the body topples over.
+    const cgH = vm.cgH ?? p.cgHeight;
+    const hTW = Math.max(0.3, vm.tw * 0.5);
+    const rollTip = Math.atan2(hTW, cgH);
+    const pitchTip = Math.atan2(hWB, cgH);
+    const grounded = contactCount > 0;
+    if (vm.leanMode) {
+      // Motorcycle: lean into the turn (unchanged feel).
+      const leanT = Math.max(-0.52, Math.min(0.52, this.steerAngle * Math.min(1, speedAbs / 10) * 1.15));
+      this.roll += (leanT - this.roll) * Math.min(1, dt * p.rollResponse * 1.6);
+      this.rollVel = 0;
+    } else {
+      const Iroll = Math.max(50, m * (cgH * cgH + hTW * hTW) * 0.9);
+      // Roll stiffness scales with vehicle mass so heavy buses/light autos sit
+      // proportionally as stably as the car.
+      const kRoll = 4 * kSusp * vm.massScale * hTW * hTW * 0.85;
+      const cRoll = 2 * 0.72 * Math.sqrt(kRoll * Iroll);
+      // Lateral grip acts at the contact patch below the CG -> inertia rolls the
+      // body OUTWARD (opposite the turn): right turn (accelLat > 0) rolls left
+      // (roll < 0, left side down). The inside wheels only start lifting under
+      // genuinely extreme lateral load, so normal cornering stays upright.
+      const aTip = g * hTW / cgH * 1.35;
+      const pastTip = Math.abs(this.roll) > rollTip;
+      // Use the actual lateral tyre force (grip-limited), not accelLat, which
+      // also includes the unmodelled yaw-frame term and overstates roll load.
+      const latAcc = this.latTireAccel || 0;
+      if (grounded) {
+        let tr = -m * latAcc * cgH * 0.85;
+        const lifting = Math.abs(latAcc) > aTip * 1.12;
+        if (!pastTip) tr -= kRoll * this.roll * (lifting ? 0.25 : 1);
+        // Gravity: restoring below 90°, but once the CG passes over the
+        // contact edge it topples the body onwards to rest on its roof (180°).
+        if (!pastTip) tr -= m * g * cgH * Math.sin(this.roll);
+        else tr += m * g * cgH * Math.abs(Math.sin(this.roll)) * Math.sign(this.roll);
+        tr -= cRoll * this.rollVel;
+        this.rollVel += (tr / Iroll) * dt;
+      } else {
+        // In the air: angular momentum + gentle auto-levelling.
+        this.rollVel += (-this.roll * p.airStabilize * 1.2 - this.rollVel * p.airStabilize * 0.6) * dt;
+      }
+      this.roll += this.rollVel * dt;
+    }
+    {
+      const Ipitch = Math.max(50, m * (cgH * cgH + hWB * hWB) * 0.9);
+      const kPitch = 4 * kSusp * vm.massScale * hWB * hWB * 0.55;
+      const cPitch = 2 * 0.72 * Math.sqrt(kPitch * Ipitch);
+      const pastTipP = Math.abs(this.pitch) > pitchTip;
+      if (grounded) {
+        let tp = m * this.accelLong * cgH;
+        if (!pastTipP) tp -= kPitch * this.pitch;
+        if (!pastTipP) tp -= m * g * cgH * Math.sin(this.pitch);
+        else tp += m * g * cgH * Math.abs(Math.sin(this.pitch)) * Math.sign(this.pitch);
+        tp -= cPitch * this.pitchVel;
+        this.pitchVel += (tp / Ipitch) * dt;
+      } else {
+        this.pitchVel += (-this.pitch * p.airStabilize * 1.2 - this.pitchVel * p.airStabilize * 0.6) * dt;
+      }
+      this.pitch += this.pitchVel * dt;
+    }
+    // Lying on its side / upside-down: clamp at the physical stop and mark it
+    // (drive forces are cut while rolled over; player exits with E).
+    const ROLL_LIM = Math.PI - 0.02, PITCH_LIM = Math.PI - 0.02;
+    if (this.roll > ROLL_LIM) { this.roll = ROLL_LIM; if (this.rollVel > 0) this.rollVel = 0; }
+    else if (this.roll < -ROLL_LIM) { this.roll = -ROLL_LIM; if (this.rollVel < 0) this.rollVel = 0; }
+    if (this.pitch > PITCH_LIM) { this.pitch = PITCH_LIM; if (this.pitchVel > 0) this.pitchVel = 0; }
+    else if (this.pitch < -PITCH_LIM) { this.pitch = -PITCH_LIM; if (this.pitchVel < 0) this.pitchVel = 0; }
+    this.rolledOver = Math.abs(this.roll) > 1.15 || Math.abs(this.pitch) > 1.15;
 
     let slip = Math.abs(vL);
     if (this.handbrake && this.speed > 2.8) slip += 3.8;
@@ -385,9 +553,11 @@ class VehicleHandling {
   }
   _syncMesh() {
     this.prevPos.copy(this.pos); this.currPos.copy(this.pos);
-    this._targetEuler.set(this.slopeRoll + this.roll, -this.yaw, this.slopePitch + this.pitch, 'YXZ');
+    this._targetEuler.set(this.roll - this.slopeRoll, -this.yaw, this.slopePitch + this.pitch, 'YXZ');
     this.currQuat.setFromEuler(this._targetEuler); this.prevQuat.copy(this.currQuat);
-    this.mesh.position.copy(this.pos); this.mesh.quaternion.copy(this.currQuat);
+    this.currLift = this._visualLift(); this.prevLift = this.currLift;
+    this.mesh.position.copy(this.pos); this.mesh.position.y += this.currLift;
+    this.mesh.quaternion.copy(this.currQuat);
   }
   getTelemetry() {
     return {
@@ -398,6 +568,8 @@ class VehicleHandling {
       slip: this.slip, isSkidding: this.isSkidding, speed: this.speed, forwardSpeed: this.forwardSpeed,
       lateralSpeed: this.lateralSpeed, accel: this.accelLong, yawRate: this.yawRate, damage: this.damage,
       roughness: 0.12, reversing: this.forwardSpeed < -0.35, presetName: this.preset.name, presetKey: this.presetKey,
+      rolledOver: this.rolledOver, airborne: this.wasAirborne,
+      scraping: this.scraping, scrapePower: this.scrapePower,
     };
   }
 }

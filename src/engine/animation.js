@@ -39,7 +39,8 @@ const _weatherSky = () => (typeof window !== 'undefined' ? window.__campusWeathe
 
     // Adaptive render scale: trim the drawing buffer when rolling average frame
     // time drifts past ~21.5 ms (under ~47 fps) and restore it once frames sit
-    // comfortably under ~14.5 ms for several windows. Hysteresis avoids pumping.
+    // under ~17 ms for several windows. The 0.6 floor lets the guard actually
+    // reach its ~21.5 ms target on weaker GPUs; hysteresis avoids pumping.
     let _perfAccum = 0, _perfFrames = 0, _perfCooldown = 0, _perfGood = 0;
 
     function _perfApplyScale(scale) {
@@ -64,16 +65,16 @@ const _weatherSky = () => (typeof window !== 'undefined' ? window.__campusWeathe
       _perf.avgMs = +avg.toFixed(2); _perf.fps = +(1000 / avg).toFixed(1); _perf.windows++;
       _perfAccum = 0; _perfFrames = 0;
       if (_perfCooldown > 0) return;
-      if (avg > 21.5 && _perf.scale > 0.56) {
+      if (avg > 21.5 && _perf.scale > 0.61) {
         _perfGood = 0;
-        _perfApplyScale(Math.max(0.55, _perf.scale * 0.86));
+        _perfApplyScale(Math.max(0.6, _perf.scale * 0.9));
         _perf.reductions++; _perfCooldown = 3;
-      } else if (avg < 14.5 && _perf.scale < 0.999) {
+      } else if (avg < 17 && _perf.scale < 0.999) {
         if (++_perfGood >= 4) {
           _perfApplyScale(Math.min(1, _perf.scale + 0.07));
           _perf.restores++; _perfGood = 0; _perfCooldown = 3;
         }
-      } else if (avg >= 14.5) _perfGood = 0;
+      } else if (avg >= 17) _perfGood = 0;
     }
 
     // Seed the debug handle and the adaptive-scale baseline, whichever

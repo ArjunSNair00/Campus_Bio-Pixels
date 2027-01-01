@@ -14,9 +14,9 @@ scene.fog = new THREE.FogExp2(0xa8d8f5, 0.00055);
   antialias: true,
   powerPreference: 'high-performance',
 });
-    // Cap DPR a little below 2× so high-DPI displays stay smooth; the loop
-    // trims/restores it adaptively when frames run long (see animate()).
-    export const _baseDPR = Math.min(window.devicePixelRatio || 1, 1.75);
+    // Full native DPR for crisp output; the loop still trims/restores it
+    // adaptively (down to a 0.8 floor) when frames run long (see animate()).
+    export const _baseDPR = Math.min(window.devicePixelRatio || 1, 2);
     renderer.setPixelRatio(_baseDPR);
     renderer.setSize(container.clientWidth, container.clientHeight);
     renderer.shadowMap.enabled = true;

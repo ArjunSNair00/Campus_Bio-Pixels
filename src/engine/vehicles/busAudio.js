@@ -387,8 +387,9 @@ class BusAudioEngine {
 
   // Call every frame:
   // rpm (600-2400), throttle (0-1), speed (m/s), isBraking (bool),
-  // isInterior (bool), isReversing (bool), dt (seconds)
-  update(rpm, throttle, speed, isBraking, isInterior = false, isReversing = false, dt = 0.016) {
+  // isInterior (bool), isReversing (bool), dt (seconds), airborne (wheels off the ground)
+  update(rpm, throttle, speed, isBraking, isInterior = false, isReversing = false, dt = 0.016, airborne = false) {
+    const airMul = airborne ? 0 : 1;
     if (!this.running || this.muted) return;
     const now = this.ctx.currentTime;
     const safeDt = Math.min(Math.max(dt, 0.001), 0.1);
@@ -457,12 +458,12 @@ class BusAudioEngine {
     this.turboNoiseFilter.frequency.setTargetAtTime(1800 + this.turboBoost * 2200, now, 0.07);
     this.turboNoiseGain.gain.setTargetAtTime(this.turboBoost * 0.045, now, 0.07);
 
-    // Gearbox whine (tracks speed)
+    // Gearbox whine (tracks road speed — silent with wheels in the air)
     const gearFreq = (260 + Math.min(spd, 28) * 24) * dop;
     this.gearOsc.frequency.setTargetAtTime(gearFreq, now, 0.06);
     this.gearFilter.frequency.setTargetAtTime(gearFreq * 1.1, now, 0.06);
     this.gearGain.gain.setTargetAtTime(
-      Math.min(0.032, spd * 0.0016) * (isInterior ? 1.0 : 0.4),
+      Math.min(0.032, spd * 0.0016) * (isInterior ? 1.0 : 0.4) * airMul,
       now,
       0.08
     );
@@ -470,12 +471,12 @@ class BusAudioEngine {
     // Chassis thrum & window-pane buzz (classic KSRTC rattle)
     this.rattleFilter.frequency.setTargetAtTime(125 + thr * 95 + spd * 1.2, now, 0.06);
     this.rattleGain.gain.setTargetAtTime(
-      0.025 + idleFactor * 0.075 + Math.min(0.055, spd * 0.0028),
+      0.025 + idleFactor * 0.075 + airMul * Math.min(0.055, spd * 0.0028),
       now,
       0.07
     );
     this.windowBuzzGain.gain.setTargetAtTime(
-      idleFactor * 0.026 + (spd > 6 ? 0.012 : 0.003),
+      idleFactor * 0.026 + (airMul && spd > 6 ? 0.012 : 0.003),
       now,
       0.09
     );

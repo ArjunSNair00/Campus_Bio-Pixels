@@ -545,6 +545,12 @@ export function initWorldGrass(sharedUniforms) {
     uHeadStrength: cekHeadlightUniforms.uHeadStrength,
     uHeadCosInner: cekHeadlightUniforms.uHeadCosInner,
     uHeadCosOuter: cekHeadlightUniforms.uHeadCosOuter,
+    uTrafPos: cekHeadlightUniforms.uTrafPos,
+    uTrafDir: cekHeadlightUniforms.uTrafDir,
+    uTrafRange: cekHeadlightUniforms.uTrafRange,
+    uTrafStrength: cekHeadlightUniforms.uTrafStrength,
+    uTrafCosInner: cekHeadlightUniforms.uTrafCosInner,
+    uTrafCosOuter: cekHeadlightUniforms.uTrafCosOuter,
     // Live-tunable dev-panel parameters (defaults reproduce the current look).
     uBladeHeight: { value: 1.06 },
     uBladeWidth: { value: 0.94 },

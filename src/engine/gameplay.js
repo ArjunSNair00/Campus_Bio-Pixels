@@ -18,7 +18,7 @@ import { createKeralaAuto } from './vehicles/loaders.js';
 import { _VH_VEH_MODS, VehicleHandling } from './vehicles/handling.js';
 import { CarAudio } from './vehicles/carAudio.js';
 import { BikeAudio } from './vehicles/bikeAudio.js';
-import { HeadlightSystem, ThreeHeadlightRig } from './vehicles/headlights.js';
+import { HeadlightSystem, ThreeHeadlightRig, LIGHT_PRESETS } from './vehicles/headlights.js';
 import { cekHeadlightUniforms } from './cekShader.js';
 import { VehicleCockpitRig } from './vehicles/cockpit.js';
 import { VehicleCameraController } from './vehicles/camera.js';
@@ -27,9 +27,10 @@ import { autoAudio, AutoAudio } from './vehicles/autoAudio.js';
 import { TrafficSpatialAudio } from './vehicles/spatialAudio.js';
 import {
   setTrafficPhysicsWorld, updateTrafficRigidBodies, updateTireFX,
-  spawnSkidRibbon, clearSkidRibbon, spawnTireSmoke, clearTireFX,
+  spawnSkidRibbon, clearSkidRibbon, spawnTireSmoke, spawnSparks, clearTireFX,
   updateExhaustFX, clearExhaustFX,
 } from './vehicles/trafficPhysics.js';
+import { ScrapeAudioFX } from './vehicles/scrapeAudio.js';
 
 recycleHmrModule('Gameplay');
 
@@ -117,7 +118,7 @@ function makeDrivable(geo, x, z, ry, path = null, s = 0, spd = 0, dir = 1, lane 
     pz = q.z - dir * q.dx * lane;
     pyaw = -Math.atan2(q.dz * dir, q.dx * dir);
   }
-  m.position.set(px, gy(px, pz) + 0.05, pz);
+  m.position.set(px, gy(px, pz), pz);
   m.rotation.order = 'YXZ';
   m.rotation.y = pyaw;
   scene.add(m);
@@ -186,6 +187,108 @@ let vehicleHandling = null;
 let headlightRig = null; // full rig for the ridden vehicle (mirrors entry.rig)
 let headlightSystem = null; // mirrors ride entry's lights while driving
 const _rigBudget = { fake: 0 };
+// Real spotlight pool for the nearest lit traffic vehicles. Fake rigs carry
+// no lights, so without these the player's car (standard materials) receives
+// zero illumination from passing traffic. Capped at 2 rigs x 2 lamps.
+const _beamFwd = new THREE.Vector3(), _beamRight = new THREE.Vector3();
+const _beamPool = [];
+function _beamPoolEntry(i) {
+  if (!_beamPool[i]) {
+    const lamps = [];
+    for (let k = 0; k < 2; k++) {
+      const spot = new THREE.SpotLight(0xf2f7ff, 0, 90, 0.5, 0.58, 1.3);
+      spot.castShadow = false;
+      const target = new THREE.Object3D();
+      scene.add(spot, target);
+      spot.target = target;
+      lamps.push({ spot, target });
+    }
+    _beamPool[i] = { lamps, level: 0 };
+  }
+  return _beamPool[i];
+}
+// Feed the two nearest lit traffic vehicles into the cek custom-shader pipeline
+// (uTraf* slots) and into the spotlight pool, so their beams wash terrain/roads
+// AND light the player's car. Slots are zeroed when fewer than 2 qualify.
+function applyTrafficBeams(cand, night, rain, dt) {
+  const HU = cekHeadlightUniforms;
+  const vis = Math.min(1, 0.34 + night * 0.66 + rain * 0.38);
+  const k = 1 - Math.exp(-8 * dt);
+  // Only vehicles whose beam cone actually covers the player/ridden car are
+  // worth a slot — pick the nearest of those, not simply the nearest overall.
+  const target = ride ? ride.mesh.position : player.pos;
+  const facing = [];
+  for (const e of cand) {
+    const s = e.s;
+    const beam = s.headlight + s.mainBeam * 0.85;
+    if (beam <= 0.02) continue;
+    const cfg = LIGHT_PRESETS[e.c.vType] || LIGHT_PRESETS.car;
+    const range = cfg.range * (1 + s.mainBeam * 0.55) + 14.0;
+    _beamFwd.set(1, 0, 0).applyQuaternion(e.m.quaternion);
+    const dx = target.x - e.m.position.x, dz = target.z - e.m.position.z;
+    const dist = Math.hypot(dx, dz);
+    if (dist >= range || dist < 1e-3) continue;
+    const dot = (_beamFwd.x * dx + _beamFwd.z * dz) / dist;
+    if (dot >= Math.cos(cfg.angle * 1.22)) facing.push(e);
+  }
+  if (facing.length > 2) facing.length = 2;
+  for (let i = 0; i < 2; i++) {
+    const entry = _beamPoolEntry(i);
+    const c = i < facing.length ? facing[i] : null;
+    const s = c ? c.s : null;
+    const beam = s ? s.headlight + s.mainBeam * 0.85 : 0;
+    if (!c || beam <= 0.02) {
+      // Fade the slot out instead of snapping to black.
+      entry.level += (0 - entry.level) * k;
+      HU.uTrafStrength.value[i] += (0 - HU.uTrafStrength.value[i]) * k;
+      if (entry.level < 0.01) {
+        for (const { spot } of entry.lamps) spot.intensity = 0;
+        if (HU.uTrafStrength.value[i] < 0.01) HU.uTrafStrength.value[i] = 0;
+      } else {
+        for (const { spot } of entry.lamps) spot.intensity = entry.level;
+      }
+      continue;
+    }
+    const cfg = LIGHT_PRESETS[c.c.vType] || LIGHT_PRESETS.car;
+    const m = c.m;
+    _beamFwd.set(1, 0, 0).applyQuaternion(m.quaternion);
+    _beamRight.set(0, 0, 1).applyQuaternion(m.quaternion);
+    const fx = _beamFwd.x, fz = _beamFwd.z;
+    const dirY = -0.075;
+    const dirLen = Math.hypot(fx, dirY, fz) || 1;
+    const strength = beam * (0.8 + s.mainBeam * 0.6) * 0.9;
+    const range = cfg.range * (1 + s.mainBeam * 0.55) + 14.0;
+    // cek pipeline slot: beam origin at the lamps, aimed forward and slightly down.
+    HU.uTrafPos.value[i].set(m.position.x + fx * cfg.headX, m.position.y + cfg.headY, m.position.z + fz * cfg.headX);
+    HU.uTrafDir.value[i].set(fx / dirLen, dirY / dirLen, fz / dirLen);
+    HU.uTrafRange.value[i] = range;
+    HU.uTrafCosInner.value[i] = Math.cos(cfg.angle * 0.62);
+    HU.uTrafCosOuter.value[i] = Math.cos(cfg.angle * 1.22);
+    HU.uTrafStrength.value[i] = strength;
+    // Spotlight pool: one lamp per headlamp, aligned with the fake rig's spots.
+    const offs = cfg.spots === 1 ? [0] : [-cfg.headSpread, cfg.headSpread];
+    entry.level += (strength * 2.1 * vis - entry.level) * k;
+    for (let j = 0; j < entry.lamps.length; j++) {
+      const lamp = entry.lamps[j];
+      if (j < offs.length) {
+        const zOff = offs[j];
+        lamp.spot.position.set(
+          m.position.x + fx * (cfg.headX + 0.08) + _beamRight.x * zOff,
+          m.position.y + cfg.headY,
+          m.position.z + fz * (cfg.headX + 0.08) + _beamRight.z * zOff);
+        lamp.target.position.set(
+          m.position.x + fx * (cfg.headX + 34) + _beamRight.x * zOff * 1.3,
+          m.position.y - 0.3,
+          m.position.z + fz * (cfg.headX + 34) + _beamRight.z * zOff * 1.3);
+        lamp.spot.angle = cfg.angle;
+        lamp.spot.distance = cfg.range * (1 + s.mainBeam * 0.55);
+        lamp.spot.intensity = entry.level;
+      } else {
+        lamp.spot.intensity = 0;
+      }
+    }
+  }
+}
 // Six camera views, cycled with V: farthest/mid/close third-person chase,
 // first-person cockpit, front-bumper nose camera, GTA-style cinematic.
 const VEH_VIEWS = ['far', 'mid', 'close', 'fp', 'front', 'cinematic'];
@@ -198,6 +301,9 @@ let camShake = 0;
 let _wcMeanPrev = null, _wcDevPrev = null; // wheel-jounce history for terrain rumble
 let _walkFov = camera.fov;
 let _skidAccum = 0.035;
+let _sparkAccum = 0, _vehScrapePower = 0;
+const _scrapeCorner = new THREE.Vector3();
+const vehScrapeFx = new ScrapeAudioFX();
 const _vehDrag = { active: false, x: 0, y: 0 };
 // Unified ignition across all vehicle types: E starts the engine (crank + fire),
 // * toggles start/stop any time. State persists on the vehicle's car entry so a
@@ -532,6 +638,7 @@ export function enterVehicle(v) {
   // Crank the engine on entry (E). Engines left on keep running after exit.
   const _ec = entryOf(m);
   if (_ec) startEngine(_ec, vType);
+  try { vehScrapeFx.unlock(); } catch (err) {}
   showToast('DRIVING - W/S throttle & reverse - A/D steer - ◀/▶ signals - Space handbrake - H horn - V camera view - C first-person - T handling - L lights - K hazards - * engine - E exit');
 }
 
@@ -577,6 +684,8 @@ export function exitVehicle() {
   ride = null;
   vehView = 0; vehFPReturn = 0; _wcMeanPrev = null; _wcDevPrev = null;
   _vehDrag.active = false;
+  _vehScrapePower = 0; _sparkAccum = 0;
+  try { vehScrapeFx.stop(); } catch (err) {}
   shared.driving = false;
   document.body.classList.remove('driving');
   if (isFPS) weaponRig.visible = true;
@@ -709,7 +818,7 @@ function updateDriving(dt) {
   ride.engineOn = _ign.on;
 
   if (ride.vType === 'bus') {
-    busAudio.update(tel.rpm, tel.throttle, tel.speed, tel.brake > 0.2 || tel.handbrake, isVehFP(), tel.reversing, dt);
+    busAudio.update(tel.rpm, tel.throttle, tel.speed, tel.brake > 0.2 || tel.handbrake, isVehFP(), tel.reversing, dt, tel.airborne);
     vehicleHandling.drainEvents();
   } else if (ride.vType === 'auto') {
     // handling.slip is |lateralSpeed| in m/s (+ handbrake/brake-lock/wheelspin bonuses);
@@ -728,17 +837,58 @@ function updateDriving(dt) {
   // cancel out (all four wheels move together); bumps and cobble buzz through.
   {
     const wc = vehicleHandling.wheelComp;
+    // Skip suspension jounce rumble while airborne — the wheels carry no load,
+    // so any compression deltas are the body pitching, not the road thumping.
     const wcMean = (wc[0] + wc[1] + wc[2] + wc[3]) * 0.25;
     const wcDev = (Math.abs(wc[0] - wcMean) + Math.abs(wc[1] - wcMean) + Math.abs(wc[2] - wcMean) + Math.abs(wc[3] - wcMean)) * 0.25;
     const speedAbs = Math.abs(vehicleHandling.speed);
-    if (_wcMeanPrev !== null) {
-      const dtEff = Math.max(1 / 240, dt);
-      const bodyJounce = Math.abs(wcMean - _wcMeanPrev) / dtEff;
-      const devJounce = Math.abs(wcDev - _wcDevPrev) / dtEff;
-      const rough = Math.min(1.15, (bodyJounce * 0.22 + devJounce * 0.65) * Math.min(1.5, speedAbs / 7 + 0.2));
-      if (rough > 0.14) vehCamCtrl.addRough(rough);
+    if (tel.airborne) { _wcMeanPrev = null; _wcDevPrev = null; }
+    else {
+      if (_wcMeanPrev !== null) {
+        const dtEff = Math.max(1 / 240, dt);
+        const bodyJounce = Math.abs(wcMean - _wcMeanPrev) / dtEff;
+        const devJounce = Math.abs(wcDev - _wcDevPrev) / dtEff;
+        const rough = Math.min(1.15, (bodyJounce * 0.22 + devJounce * 0.65) * Math.min(1.5, speedAbs / 7 + 0.2));
+        if (rough > 0.14) vehCamCtrl.addRough(rough);
+      }
+      _wcMeanPrev = wcMean; _wcDevPrev = wcDev;
     }
-    _wcMeanPrev = wcMean; _wcDevPrev = wcDev;
+  }
+
+  // Metal scraping (glancing wall contact or rolled body dragging on the
+  // terrain): emit hot sparks at the contact point and drive the grinding loop.
+  {
+    const vh = vehicleHandling, vmod = vh.vMod;
+    let scrapeP = 0, sx = 0, sy = 0, sz = 0;
+    if (vh.scraping && vh.scrapePower > 0.04) {
+      scrapeP = vh.scrapePower;
+      sx = vh.scrapeX; sy = vh.scrapeY; sz = vh.scrapeZ;
+    }
+    if (!vmod.leanMode && !vh.wasAirborne && vh.speed > 1.2 &&
+        (vh.rolledOver || Math.abs(vh.roll) > 0.5 || Math.abs(vh.pitch) > 0.6)) {
+      const b = vmod.box || [2.0, 1.5, 0.85];
+      let minGap = Infinity, cx = 0, cy = 0, cz = 0;
+      for (const ix of [-1, 1]) for (const iy of [0, 1]) for (const iz of [-1, 1]) {
+        _scrapeCorner.set(ix * b[0], iy * b[1], iz * b[2]).applyQuaternion(m.quaternion);
+        const wx = m.position.x + _scrapeCorner.x, wy = m.position.y + _scrapeCorner.y, wz = m.position.z + _scrapeCorner.z;
+        const gY = gy(wx, wz);
+        if (wy - gY < minGap) { minGap = wy - gY; cx = wx; cy = gY + 0.06; cz = wz; }
+      }
+      if (minGap < 0.24) {
+        const p = Math.min(1, 0.25 + vh.speed / 13);
+        if (p > scrapeP) { scrapeP = p; sx = cx; sy = cy; sz = cz; }
+      }
+    }
+    if (scrapeP > 0.03) {
+      _sparkAccum += dt * (10 + 48 * scrapeP);
+      while (_sparkAccum >= 1) {
+        _sparkAccum -= 1;
+        const n = 1 + (Math.random() < scrapeP * 0.65 ? 1 : 0);
+        spawnSparks(sx, sy, sz, n, 0.45 + scrapeP * 0.9, vh.vel.x, 0, vh.vel.z);
+      }
+    } else if (_sparkAccum > 0.4) _sparkAccum = 0.4;
+    _vehScrapePower += (scrapeP - _vehScrapePower) * Math.min(1, dt * 12);
+    vehScrapeFx.setScrape(_vehScrapePower);
   }
 
   // Tire smoke + skid ribbons emitted from the rear wheels while sliding.
@@ -807,7 +957,7 @@ function updateDriving(dt) {
     cockpitRig.update(true, ride.vType, camera.position,
       vehicleHandling.yaw,
       vehicleHandling.slopePitch + vehicleHandling.pitch,
-      vehicleHandling.slopeRoll + vehicleHandling.roll,
+      vehicleHandling.roll - vehicleHandling.slopeRoll,
       vehicleHandling.steerAngle);
   } else {
     cockpitRig.update(false, ride.vType, camera.position, 0, 0, 0, 0);
@@ -832,7 +982,7 @@ function updateTraffic(dt) {
     }
     const q = pth.at(c.s);
     const x = q.x + c.dir * q.dz * c.lane, z = q.z - c.dir * q.dx * c.lane;
-    c.mesh.position.set(x, gy(x, z) + .05, z);
+    c.mesh.position.set(x, gy(x, z), z);
     c.mesh.rotation.order = 'YXZ';
     c.mesh.rotation.y = -Math.atan2(q.dz * c.dir, q.dx * c.dir);
   }
@@ -1509,12 +1659,13 @@ function updateVehicleRigs(dt, now) {
     }
     cand.push({ c, m, s, d2 });
   }
+  cand.sort((a, b) => a.d2 - b.d2);
   if (cand.length > RIG_MAX_FAKE) {
-    cand.sort((a, b) => a.d2 - b.d2);
     // Over budget: leave the farthest vehicles exactly as they are this frame
     // (no dispose/recreate churn); they get updated when nearer ones drop out.
     cand.length = RIG_MAX_FAKE;
   }
+  applyTrafficBeams(cand, night, rain, dt);
   for (const { c, m, s } of cand) {
     if (!c.rig) c.rig = new ThreeHeadlightRig(THREE, m, { preset: c.vType || 'car', scene, fake: true });
     c.rig.group.position.copy(m.position);
@@ -1641,13 +1792,19 @@ function _disposeGameplay() {
   try { carAudio.dispose(); } catch (err) {}
   try { bikeAudio.dispose(); } catch (err) {}
   try { if (headlightRig) { headlightRig.dispose(); headlightRig = null; } } catch (err) {}
-  try { cekHeadlightUniforms.uHeadStrength.value = 0; } catch (err) {}
+  try {
+    cekHeadlightUniforms.uHeadStrength.value = 0;
+    cekHeadlightUniforms.uTrafStrength.value[0] = 0;
+    cekHeadlightUniforms.uTrafStrength.value[1] = 0;
+    for (const entry of _beamPool) for (const { spot } of entry.lamps) spot.intensity = 0;
+  } catch (err) {}
   try {
     if (cockpitRig && cockpitRig.group) {
       if (cockpitRig.group.parent) cockpitRig.group.parent.remove(cockpitRig.group);
       disposeObject3D(cockpitRig.group);
     }
   } catch (err) {}
+  try { vehScrapeFx.dispose(); } catch (err) {}
   try {
     clearTireFX();
     clearExhaustFX();

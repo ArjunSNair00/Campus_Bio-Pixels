@@ -77,6 +77,8 @@ export const cekUniforms = {
 // (terrain, grass, trees, water, buildings/roads/props via cekMat) reads them,
 // so a dipped/main beam washes the world instead of only lighting standard
 // materials. uHeadStrength 0 = lights off (early-out in the shader).
+// uTraf* carries up to two traffic-vehicle beams (nearest lit vehicles, written
+// per frame by gameplay.js) so other vehicles' headlights wash the same world.
 export const cekHeadlightUniforms = {
   uHeadPos: { value: new THREE.Vector3(0, -100, 0) },
   uHeadDir: { value: new THREE.Vector3(1, 0, 0) },
@@ -85,6 +87,12 @@ export const cekHeadlightUniforms = {
   uHeadStrength: { value: 0 },
   uHeadCosInner: { value: Math.cos(0.31) },
   uHeadCosOuter: { value: Math.cos(0.60) },
+  uTrafPos: { value: [new THREE.Vector3(0, -100, 0), new THREE.Vector3(0, -100, 0)] },
+  uTrafDir: { value: [new THREE.Vector3(1, 0, 0), new THREE.Vector3(1, 0, 0)] },
+  uTrafRange: { value: [70, 70] },
+  uTrafStrength: { value: [0, 0] },
+  uTrafCosInner: { value: [Math.cos(0.31), Math.cos(0.31)] },
+  uTrafCosOuter: { value: [Math.cos(0.60), Math.cos(0.60)] },
 };
 
 export const CEK_NOISE = `
@@ -157,6 +165,9 @@ uniform vec3 uHeadPos;
 uniform vec3 uHeadDir;
 uniform vec3 uHeadColor;
 uniform float uHeadRange, uHeadStrength, uHeadCosInner, uHeadCosOuter;
+uniform vec3 uTrafPos[2];
+uniform vec3 uTrafDir[2];
+uniform float uTrafRange[2], uTrafStrength[2], uTrafCosInner[2], uTrafCosOuter[2];
 float cekHeadSpot(vec3 wp){
  vec3 toSurf = wp - uHeadPos;
  float dist = length(toSurf);
@@ -168,16 +179,41 @@ float cekHeadSpot(vec3 wp){
  att *= 1.0 - smoothstep(uHeadRange * 0.55, uHeadRange, dist);
  return cone * att;
 }
+// Diffuse contribution of one dipped/main beam from a traffic vehicle (the
+// player's own beam keeps its cekHeadSpot path above).
+vec3 cekTrafficLight(vec3 alb, vec3 wp, vec3 n){
+ vec3 acc = vec3(0.0);
+ for (int i = 0; i < 2; i++) {
+  if (uTrafStrength[i] <= 0.002) continue;
+  vec3 toSurf = wp - uTrafPos[i];
+  float dist = length(toSurf);
+  if (dist >= uTrafRange[i]) continue;
+  vec3 dir = toSurf / max(dist, 1e-4);
+  float cosA = dot(dir, uTrafDir[i]);
+  float cone = smoothstep(uTrafCosOuter[i], uTrafCosInner[i], cosA);
+  float att = 1.0 / (1.0 + dist * 0.055 + dist * dist * 0.0021);
+  att *= 1.0 - smoothstep(uTrafRange[i] * 0.55, uTrafRange[i], dist);
+  float ndl = max(dot(n, -dir), 0.0);
+  float wrap = max((dot(n, -dir) + 0.42) / 1.42, 0.0);
+  float diff = mix(ndl, wrap, 0.62);
+  acc += alb * uHeadColor * cone * att * diff * uTrafStrength[i];
+ }
+ return acc;
+}
 vec3 cekHeadlight(vec3 alb, vec3 wp, vec3 n){
- if (uHeadStrength <= 0.002) return vec3(0.0);
- vec3 toSurf = wp - uHeadPos;
- float dist = length(toSurf);
- if (dist >= uHeadRange) return vec3(0.0);
- vec3 dir = toSurf / max(dist, 1e-4);
- float ndl = max(dot(n, -dir), 0.0);
- float wrap = max((dot(n, -dir) + 0.42) / 1.42, 0.0);
- float diff = mix(ndl, wrap, 0.62);
- return alb * uHeadColor * cekHeadSpot(wp) * diff * uHeadStrength;
+ vec3 acc = vec3(0.0);
+ if (uHeadStrength > 0.002) {
+  vec3 toSurf = wp - uHeadPos;
+  float dist = length(toSurf);
+  if (dist < uHeadRange) {
+   vec3 dir = toSurf / max(dist, 1e-4);
+   float ndl = max(dot(n, -dir), 0.0);
+   float wrap = max((dot(n, -dir) + 0.42) / 1.42, 0.0);
+   float diff = mix(ndl, wrap, 0.62);
+   acc = alb * uHeadColor * cekHeadSpot(wp) * diff * uHeadStrength;
+  }
+ }
+ return acc + cekTrafficLight(alb, wp, n);
 }
 `;
 

@@ -291,7 +291,15 @@ export class BikeAudio {
       return;
     }
     this.setThrottle(t.throttle || 0);
-    this.setRPM((t.rpm || 0) * (this._dop || 1));
+    // Mid-air the engine unloads: a pinned throttle revs toward the redline
+    // on the audio side (physics rpm tracks ground speed and stays flat).
+    const adt = Math.min(0.1, Math.max(0.001, dt || 0.016));
+    this._airRev = this._airRev || 0;
+    const airTarget = t.airborne ? Math.min(1, Math.max(0, t.throttle || 0)) : 0;
+    this._airRev += (airTarget - this._airRev) * Math.min(1, adt * 3.0);
+    const r0 = t.rpm || 0, redline = t.redline || 6500;
+    const rpmEff = Math.min(redline, r0 + this._airRev * Math.max(0, redline - r0) * 0.6);
+    this.setRPM(rpmEff * (this._dop || 1));
   }
 
   /** Feed physics.drainEvents() straight in. */
@@ -490,9 +498,10 @@ export class BikeAudio {
     const hb = !!t.handbrake;
     const rough = t.roughness ?? 0.15;
 
+    const airborne = !!t.airborne;
     // tires — strongest in a real slide, muffled while the handbrake holds them
     if (now > this._locks.squeal) {
-      const g = _vaClamp((slip - 2.2) / 9, 0, 1) * Math.min(1, speed / 5) * (hb ? 0.6 : 1);
+      const g = (airborne ? 0 : 1) * _vaClamp((slip - 2.2) / 9, 0, 1) * Math.min(1, speed / 5) * (hb ? 0.6 : 1);
       F.squeal.g.gain.setTargetAtTime(g * 0.6, now, 0.05);
       F.squealOscGain.gain.setTargetAtTime(g * 0.15, now, 0.05);
       F.squeal.f.frequency.setTargetAtTime(1000 + g * 450 + speed * 4, now, 0.1);
@@ -500,12 +509,12 @@ export class BikeAudio {
 
     // brake pad squeal — strongest at low speed, high pedal
     if (now > this._locks.brake) {
-      const g = brake * Math.max(0, 1 - speed / 22) * Math.min(1, speed / 3) * (1 - (hb ? 1 : 0) * 0.6);
+      const g = (airborne ? 0 : 1) * brake * Math.max(0, 1 - speed / 22) * Math.min(1, speed / 3) * (1 - (hb ? 1 : 0) * 0.6);
       F.pad.g.gain.setTargetAtTime(g * 0.085, now, 0.08);
     }
 
     // handbrake rear-lock scrub
-    F.handScrub.g.gain.setTargetAtTime(hb ? Math.min(1, speed / 9) * 0.4 : 0, now, 0.05);
+    F.handScrub.g.gain.setTargetAtTime(!airborne && hb ? Math.min(1, speed / 9) * 0.4 : 0, now, 0.05);
     F.handScrub.f.frequency.setTargetAtTime(340 + speed * 7, now, 0.12);
 
     // wind (no cab on a bike, so it bites a little harder than a car) & road
@@ -513,9 +522,9 @@ export class BikeAudio {
       F.wind.g.gain.setTargetAtTime(Math.min(1, (speed / 70) ** 2) * 0.3, now, 0.12);
       F.wind.f.frequency.setTargetAtTime(400 + speed * 24, now, 0.12);
     }
-    F.road.g.gain.setTargetAtTime(Math.min(1, speed / 60) * 0.16 * (0.4 + rough), now, 0.12);
+    F.road.g.gain.setTargetAtTime(airborne ? 0 : Math.min(1, speed / 60) * 0.16 * (0.4 + rough), now, 0.12);
     F.gravel.g.gain.setTargetAtTime(
-      rough > 0.5 ? Math.min(1, speed / 22) * 0.3 * rough : 0,
+      !airborne && rough > 0.5 ? Math.min(1, speed / 22) * 0.3 * rough : 0,
       now,
       0.12
     );
